@@ -1,40 +1,16 @@
-/* Baseline service worker — cache-first shell so the app opens offline. */
-const CACHE = "baseline-v2";
-const SHELL = ["./", "./index.html", "./manifest.webmanifest", "./icon-192.png", "./icon-512.png", "./apple-touch-icon.png"];
+/* Retires the previous app's offline copy. Stat Trax itself does not work offline.
+   Devices that opened the old app still check this address for updates; without this
+   file they would keep showing the old app from their cache. Keep it in place. */
+self.addEventListener('install', () => self.skipWaiting());
 
-self.addEventListener("install", e => {
-  e.waitUntil(caches.open(CACHE).then(c => c.addAll(SHELL)).then(() => self.skipWaiting()));
-});
-
-self.addEventListener("activate", e => {
-  e.waitUntil(
-    caches.keys()
-      .then(keys => Promise.all(keys.filter(k => k !== CACHE).map(k => caches.delete(k))))
-      .then(() => self.clients.claim())
-  );
-});
-
-self.addEventListener("fetch", e => {
-  const url = new URL(e.request.url);
-  // Never cache API traffic — Supabase and Anthropic must always hit the network.
-  if (url.origin !== location.origin) return;
-  if (e.request.method !== "GET") return;
-
-  e.respondWith(
-    caches.match(e.request).then(hit => {
-      if (hit) {
-        // Refresh the shell quietly in the background.
-        fetch(e.request).then(res => {
-          if (res && res.ok) caches.open(CACHE).then(c => c.put(e.request, res.clone()));
-        }).catch(() => {});
-        return hit;
-      }
-      return fetch(e.request)
-        .then(res => {
-          if (res && res.ok) caches.open(CACHE).then(c => c.put(e.request, res.clone()));
-          return res;
-        })
-        .catch(() => caches.match("./index.html"));
-    })
-  );
-});
+self.addEventListener('activate', (e) => e.waitUntil((async () => {
+  // Other sites on the same github.io address share this storage, so touch only the old app's.
+  const old = (await caches.keys()).filter((k) => k.startsWith('baseline-'));
+  await Promise.all(old.map((k) => caches.delete(k)));
+  await self.clients.claim();
+  const pages = await self.clients.matchAll({ type: 'window' });
+  await self.registration.unregister();
+  // Reload only when there was an old copy, so this can never loop. Not awaited: the reload
+  // itself waits for this handler to finish, so waiting for it here would hang the page.
+  if (old.length) pages.forEach((c) => { c.navigate(c.url).catch(() => {}); });
+})()));

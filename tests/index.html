@@ -1,0 +1,20 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<title>Stat Trax tests</title>
+<style>body{font:14px system-ui;background:#141517;color:#e6e6e6;margin:24px;max-width:860px}li{margin:4px 0}.bad{color:#f08080}small{display:block;color:#aaa}</style>
+<h1 id="head">Running…</h1>
+<ul id="list"></ul>
+<script type="module">
+  import results from './tests.js';
+  const bad = results.filter((r) => !r.ok);
+  document.getElementById('head').textContent = `${results.length - bad.length} of ${results.length} tests passed`;
+  for (const r of results) {
+    const li = document.createElement('li');
+    li.className = r.ok ? '' : 'bad';
+    li.textContent = `${r.ok ? 'Pass' : 'FAIL'}: ${r.name}`;
+    if (r.error) { const s = document.createElement('small'); s.textContent = r.error; li.append(s); }
+    document.getElementById('list').append(li);
+  }
+</script>
+</html>
