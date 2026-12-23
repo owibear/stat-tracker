@@ -26,6 +26,8 @@ No database change. Sign-in, saving and loading code is the same as in Phase 1.
 - "Card and loan payments" included loan principal that was also listed on its own line. Card payments and loan principal are now separate.
 - Tables could be cut off, or make the page scroll sideways, on phones and tablets.
 
+- Just after an update, a device holding a mix of old and new files showed a blank screen. The app now fetches fresh files and restarts, or explains what is wrong.
+
 ### Decisions
 
 - **Financial definitions are unchanged.** The measures in the README still apply.

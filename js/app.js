@@ -68,7 +68,7 @@ function MoreMenu({ page, onClose, onExit, live }) {
 /** Keeps a fault on one page from blanking the whole app. */
 function Guard({ children }) {
   const [error, reset] = useErrorBoundary((e) => console.error(e));
-  return error ? html`<div style="padding-top:60px"><${Panel}><${Empty} action=${html`<div class="row"><${Button} kind="primary" onClick=${reset}>Try again<//><${Button} onClick=${() => location.reload()}>Reload the app<//></div>`}>This page ran into a problem. Your saved data isn’t affected.<//><//></div>` : children;
+  return error ? html`<div style="padding-top:60px"><${Panel}><${Empty} action=${html`<div class="row"><${Button} kind="primary" onClick=${reset}>Try again<//><${Button} onClick=${() => location.reload()}>Reload the app<//></div>`}>This page ran into a problem. Your saved data isn’t affected.<p class="small faint" style="margin-top:8px;overflow-wrap:anywhere">Details: ${error?.message || String(error)}</p><//><//></div>` : children;
 }
 const Loading = () => html`<div aria-label="Loading" role="status"><div class="head"><div class="skeleton" style="width:150px;height:24px"></div></div><div class="wealth"><div class="skeleton" style="height:300px"></div><div class="stats">${[1, 2, 3, 4].map(() => html`<div class="skeleton" style="height:72px"></div>`)}</div></div></div>`;
 
@@ -162,4 +162,6 @@ function Root() {
   if (view === 'signin') return html`<${SignIn} message=${message} onDone=${() => setView('live')} onPreview=${() => { setPreview(previewBackend()); setView('preview'); }} />`;
   return null;
 }
-render(html`<${Root} />`, document.getElementById('app'));
+const box = document.getElementById('app');
+box.replaceChildren(); // the "Loading" line from index.html
+render(html`<${Guard}><${Root} /><//>`, box);

@@ -26,6 +26,7 @@ Opening `index.html` directly from disk does not work, because browsers block mo
 | `js/core/entry.js` | Form to transaction rows, and back |
 | `js/core/importer.js` | CSV reading, column detection, rules, duplicate detection |
 | `js/core/seed.js` | Starting categories and sample data |
+| `js/start.js` | Starts the app, and recovers when a device has a mix of old and new files after an update |
 | `js/backend.js` | Sign-in and database access (live, and in-memory preview) |
 | `js/store.js` | Loaded data, and the only functions that change it |
 | `js/ui.js`, `js/charts.js`, `css/app.css` | Design system |
