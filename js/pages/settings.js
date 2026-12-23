@@ -1,4 +1,4 @@
-import { html, useMemo, useState } from 'preact';
+import { html, useEffect, useMemo, useRef, useState } from 'preact';
 import { auth } from '../backend.js';
 import { CLASSIFICATIONS, TXN_TYPES } from '../core/finance.js';
 import { applyRule, findRule, ruleMatches, toCsv } from '../core/importer.js';
@@ -9,7 +9,7 @@ import { Button, CategorySelect, Check, Empty, ErrorBox, Field, Head, IconButton
 const plural = (n, w) => `${n} ${w}${n === 1 ? '' : 's'}`;
 
 /* ---------- Categories ---------- */
-function CategoryForm({ category, parentId, onClose }) {
+function CategoryForm({ category, parentId, tools, onClose }) {
   const { data, actions, toast } = useApp();
   const { busy, error, run } = useSave();
   const parent0 = data.categories.find((c) => c.id === parentId);
@@ -30,6 +30,7 @@ function CategoryForm({ category, parentId, onClose }) {
     <${Field} label="Inside" hint=${hasSubs ? 'It has subcategories, so it stays at the top level.' : null}><${Select} disabled=${hasSubs} value=${f.parent_id} placeholder="Top level" options=${data.categories.filter((c) => !c.parent_id && c.id !== category?.id && !c.archived_at).map((c) => [c.id, c.name])} onChange=${(parent_id) => set({ parent_id })} /><//>
     ${CLASSIFICATIONS.map(([k, yes, no]) => html`<${Field} label=${`${yes} or ${no.toLowerCase()}`}><${Select} value=${String(f[k])} options=${[['true', yes], ['false', no]]} onChange=${(v) => set({ [k]: v === 'true' })} /><//>`)}
     <p class="full small faint">These are defaults for the category. Any transaction can override them.</p>
+    ${tools && html`<div class="row wrap full"><${Button} disabled=${!tools.up} onClick=${() => { onClose(); tools.up(); }}>Move up<//><${Button} disabled=${!tools.down} onClick=${() => { onClose(); tools.down(); }}>Move down<//>${tools.sub && html`<${Button} onClick=${tools.sub}>Add subcategory<//>`}<${Button} onClick=${() => { onClose(); tools.archive(); }}>${category.archived_at ? 'Restore' : 'Archive'}<//></div>`}
   </div><footer><${Button} onClick=${onClose}>Cancel<//><${Button} kind="primary" type="submit" busy=${busy}>Save<//></footer></form><//>`;
 }
 
@@ -44,13 +45,15 @@ function Categories() {
     const next = [...list]; [next[i], next[i + by]] = [next[i + by], next[i]];
     for (const [k, c] of next.entries()) if (c.sort_order !== k * 10) await actions.update('categories', c.id, { sort_order: k * 10 });
   });
-  const row = (c, i, list, sub) => html`<tr key=${c.id} class=${c.archived_at ? 'off' : ''}><td style=${sub ? 'padding-left:38px' : 'font-weight:550'}>${c.name}</td><td class="hide-sm small faint">${CLASSIFICATIONS.map(([k, y, n]) => (c[k] ? y : n)).join(', ')}</td><td class="num small faint">${used.get(c.id) || ''}</td>
-    <td><div class="actions"><button class="btn ghost icon" aria-label=${`Move ${c.name} up`} disabled=${!i} onClick=${() => move(list, i, -1)}>↑</button><button class="btn ghost icon" aria-label=${`Move ${c.name} down`} disabled=${i === list.length - 1} onClick=${() => move(list, i, 1)}>↓</button>
+  const setArchivedAt = (c) => attempt(() => actions.update('categories', c.id, { archived_at: c.archived_at ? null : new Date().toISOString() }), c.archived_at ? 'Category restored' : 'Category archived');
+  // On a phone the row shows one button, and the category's form holds the rest.
+  const row = (c, i, list, sub) => html`<tr key=${c.id} class=${c.archived_at ? 'off' : ''}><td class="lead" style=${sub ? 'padding-left:38px' : 'font-weight:550'}>${sub && html`<span class="only-sm faint">└ </span>`}<span style=${sub ? 'font-weight:400' : ''}>${c.name}</span></td><td class="gone small faint">${CLASSIFICATIONS.map(([k, y, n]) => (c[k] ? y : n)).join(', ')}</td><td class="gone num small faint">${used.get(c.id) || ''}</td>
+    <td class="end"><div class="only-sm"><${IconButton} icon="edit" label=${`Edit ${c.name}`} onClick=${() => setForm({ category: c, tools: { up: i > 0 && (() => move(list, i, -1)), down: i < list.length - 1 && (() => move(list, i, 1)), sub: !sub && !c.archived_at && (() => setForm({ parentId: c.id })), archive: () => setArchivedAt(c) } })} /></div><div class="actions hide-sm"><button class="btn ghost icon" aria-label=${`Move ${c.name} up`} disabled=${!i} onClick=${() => move(list, i, -1)}>↑</button><button class="btn ghost icon" aria-label=${`Move ${c.name} down`} disabled=${i === list.length - 1} onClick=${() => move(list, i, 1)}>↓</button>
       ${!sub && !c.archived_at && html`<${IconButton} icon="plus" label=${`Add a subcategory to ${c.name}`} onClick=${() => setForm({ parentId: c.id })} />`}<${IconButton} icon="edit" label=${`Edit ${c.name}`} onClick=${() => setForm({ category: c })} />
-      <${IconButton} icon=${c.archived_at ? 'restore' : 'archive'} label=${`${c.archived_at ? 'Restore' : 'Archive'} ${c.name}`} onClick=${() => attempt(() => actions.update('categories', c.id, { archived_at: c.archived_at ? null : new Date().toISOString() }), c.archived_at ? 'Category restored' : 'Category archived')} /></div></td></tr>`;
+      <${IconButton} icon=${c.archived_at ? 'restore' : 'archive'} label=${`${c.archived_at ? 'Restore' : 'Archive'} ${c.name}`} onClick=${() => setArchivedAt(c)} /></div></td></tr>`;
   return html`<${Panel} title="Categories" flush actions=${html`<${Button} kind="ghost" onClick=${() => setArchived(!archived)}>${archived ? 'Hide archived' : 'Show archived'}<//><${Button} onClick=${() => setForm({})}>Add category<//>`}>
-    <table><thead><tr><th>Name</th><th class="hide-sm">Defaults</th><th class="num">Used</th><th></th></tr></thead><tbody>${tops.map((c, i) => { const subs = visible.filter((s) => s.parent_id === c.id).sort(order); return html`${row(c, i, tops, false)}${subs.map((s, j) => row(s, j, subs, true))}`; })}</tbody></table>
-    ${form && html`<${CategoryForm} ...${form} onClose=${() => setForm(null)} />`}<//>`;
+    <table class="fold tight"><thead><tr><th>Name</th><th>Defaults</th><th class="num">Used</th><th></th></tr></thead><tbody>${tops.map((c, i) => { const subs = visible.filter((s) => s.parent_id === c.id).sort(order); return html`${row(c, i, tops, false)}${subs.map((s, j) => row(s, j, subs, true))}`; })}</tbody></table>
+    ${form && html`<${CategoryForm} key=${form.category?.id || form.parentId || 'new'} ...${form} onClose=${() => setForm(null)} />`}<//>`;
 }
 
 /* ---------- Rules ---------- */
@@ -85,8 +88,8 @@ function Rules() {
   const apply = () => attempt(() => { const rows = todo.map((t) => { const { rule_id, ...r } = applyRule(data.rules, t); return r; }); return actions.saveTxns(rows, todo.map((t) => t.id)); }, `Categorized ${plural(todo.length, 'transaction')}`);
   const rules = [...data.rules].sort((a, b) => a.priority - b.priority || a.pattern.localeCompare(b.pattern));
   return html`<${Panel} title="Automatic categorization" flush actions=${html`${todo.length > 0 && html`<${Button} onClick=${apply}>Apply to ${todo.length} uncategorized<//>`}<${Button} onClick=${() => setForm({})}>Add rule<//>`}>
-    ${rules.length ? html`<table><thead><tr><th>When</th><th>Category</th><th class="hide-sm">Also sets</th><th></th></tr></thead><tbody>${rules.map((r) => html`<tr key=${r.id} class=${r.enabled ? '' : 'off'}><td>${FIELDS.find(([k]) => k === r.field)[1]} ${MATCH.find(([k]) => k === r.match)[1]} <b>${r.pattern}</b></td><td>${book.categoryById.get(r.category_id)?.name}</td><td class="hide-sm muted">${[r.set_type && TXN_TYPES[r.set_type], r.set_merchant].filter(Boolean).join(', ')}</td>
-      <td><div class="actions"><${IconButton} icon="edit" label="Edit rule" onClick=${() => setForm({ rule: r })} /><${IconButton} icon="trash" label="Delete rule" onClick=${async () => { if (await confirm({ title: 'Delete this rule?', danger: true, action: 'Delete', body: 'Transactions it already categorized keep their categories.' })) attempt(() => actions.remove('category_rules', r.id), 'Rule deleted'); }} /></div></td></tr>`)}</tbody></table>`
+    ${rules.length ? html`<table class="fold"><thead><tr><th>When</th><th>Category</th><th>Also sets</th><th></th></tr></thead><tbody>${rules.map((r) => html`<tr key=${r.id} class=${r.enabled ? '' : 'off'}><td class="lead" style="font-weight:400">${FIELDS.find(([k]) => k === r.field)[1]} ${MATCH.find(([k]) => k === r.match)[1]} <b>${r.pattern}</b></td><td class="under" data-l="Category:">${book.categoryById.get(r.category_id)?.name}</td><td class=${r.set_type || r.set_merchant ? 'under muted' : 'gone'} data-l="Also sets:">${[r.set_type && TXN_TYPES[r.set_type], r.set_merchant].filter(Boolean).join(', ')}</td>
+      <td class="end"><div class="actions"><${IconButton} icon="edit" label="Edit rule" onClick=${() => setForm({ rule: r })} /><${IconButton} icon="trash" label="Delete rule" onClick=${async () => { if (await confirm({ title: 'Delete this rule?', danger: true, action: 'Delete', body: 'Transactions it already categorized keep their categories.' })) attempt(() => actions.remove('category_rules', r.id), 'Rule deleted'); }} /></div></td></tr>`)}</tbody></table>`
       : html`<${Empty}>Rules categorize imported and quickly entered transactions for you. You can also create one while editing a transaction.<//>`}
     ${form && html`<${RuleForm} ...${form} onClose=${() => setForm(null)} />`}<//>`;
 }
@@ -94,7 +97,7 @@ function Rules() {
 /* ---------- Import formats ---------- */
 function Formats() {
   const { data, book, actions, attempt, confirm } = useApp();
-  return html`<${Panel} title="Saved import formats" flush>${data.profiles.length ? html`<table><thead><tr><th>Name</th><th>Used for</th><th></th></tr></thead><tbody>${data.profiles.map((p) => html`<tr key=${p.id}><td>${p.name}</td><td class="muted">${book.accountById.get(p.account_id)?.name || 'Any account'}</td><td><div class="actions"><${IconButton} icon="trash" label="Delete format" onClick=${async () => { if (await confirm({ title: `Delete ${p.name}?`, danger: true, action: 'Delete', body: 'Transactions already imported with it are not affected.' })) attempt(() => actions.remove('import_profiles', p.id), 'Format deleted'); }} /></div></td></tr>`)}</tbody></table>`
+  return html`<${Panel} title="Saved import formats" flush>${data.profiles.length ? html`<table class="fold"><thead><tr><th>Name</th><th>Used for</th><th></th></tr></thead><tbody>${data.profiles.map((p) => html`<tr key=${p.id}><td class="lead">${p.name}</td><td class="under muted">${book.accountById.get(p.account_id)?.name || 'Any account'}</td><td class="end"><div class="actions"><${IconButton} icon="trash" label="Delete format" onClick=${async () => { if (await confirm({ title: `Delete ${p.name}?`, danger: true, action: 'Delete', body: 'Transactions already imported with it are not affected.' })) attempt(() => actions.remove('import_profiles', p.id), 'Format deleted'); }} /></div></td></tr>`)}</tbody></table>`
     : html`<${Empty} action=${html`<a class="btn" href="#/import">Import a CSV</a>`}>Name the column settings while importing a file, and they’re kept here for next time.<//>`}<//>`;
 }
 
@@ -146,6 +149,8 @@ function SignInTab() {
 const TABS = [['categories', 'Categories', Categories], ['rules', 'Rules', Rules], ['formats', 'Import formats', Formats], ['currency', 'Currency', Currency], ['data', 'Data and backup', DataTab], ['signin', 'Sign-in', SignInTab]];
 export function Settings() {
   const { route } = useApp();
-  const [id, , Tab] = TABS.find(([k]) => k === route.sub) || TABS[0];
-  return html`<${Head} title="Settings" /><nav class="tabs" aria-label="Settings">${TABS.map(([k, label]) => html`<a key=${k} href=${`#/settings/${k}`} aria-current=${k === id ? 'page' : undefined}>${label}</a>`)}</nav><${Tab} key=${id} />`;
+  const [id, , Tab] = TABS.find(([k]) => k === route.sub) || TABS[0], nav = useRef();
+  // The tabs scroll sideways on a phone, so bring the open one into view.
+  useEffect(() => { const el = nav.current, on = el.querySelector('[aria-current]'); el.scrollLeft = on.offsetLeft - el.offsetLeft - 60; }, [id]);
+  return html`<${Head} title="Settings" /><nav class="tabs" ref=${nav} aria-label="Settings">${TABS.map(([k, label]) => html`<a key=${k} href=${`#/settings/${k}`} aria-current=${k === id ? 'page' : undefined}>${label}</a>`)}</nav><${Tab} key=${id} />`;
 }

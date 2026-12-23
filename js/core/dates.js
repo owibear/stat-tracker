@@ -53,6 +53,15 @@ export const formatDay = (s) => `${MONTHS[+s.slice(5, 7) - 1]} ${+s.slice(8, 10)
 export const formatMonth = (key) => `${MONTHS[+key.slice(5, 7) - 1]} ${key.slice(0, 4)}`;
 export const formatMonthShort = (key) => `${MONTHS[+key.slice(5, 7) - 1]} ’${key.slice(2, 4)}`;
 
+/** A period in as few words as it needs: "Nov 1 to 22", "Nov 2026", "Oct 1 to Dec 22". The year appears unless it is this one. */
+export function formatPeriod({ from, to }, now = today()) {
+  const other = from.slice(0, 4) !== now.slice(0, 4) || to.slice(0, 4) !== now.slice(0, 4), year = other ? `, ${to.slice(0, 4)}` : '';
+  if (from === to) return `${formatDay(from)}${year}`;
+  if (from === startOfMonth(from) && to === endOfMonth(from)) return formatMonth(from);
+  if (monthKey(from) === monthKey(to)) return `${formatDay(from)} to ${+to.slice(8, 10)}${year}`;
+  return from.slice(0, 4) !== to.slice(0, 4) ? `${formatDate(from)} to ${formatDate(to)}` : `${formatDay(from)} to ${formatDay(to)}${year}`;
+}
+
 export const RANGE_PRESETS = [
   ['this_month', 'This month'], ['last_month', 'Last month'], ['last_3', 'Last 3 months'],
   ['last_6', 'Last 6 months'], ['this_year', 'This year'], ['all', 'All time'], ['custom', 'Custom'],
@@ -79,6 +88,8 @@ export function resolveRange(preset, { now = today(), first = null, from, to } =
     case 'all': return { from: first && first < now ? first : month0, to: now, prev: null };
     case 'custom': {
       if (!isDate(from) || !isDate(to) || from > to) return resolveRange('this_month', { now });
+      // Whole calendar months are compared with the same number of whole months before them.
+      if (from === startOfMonth(from) && to === endOfMonth(to)) return { from, to, prev: { from: addMonths(from, -monthsBetween(from, to).length), to: addDays(from, -1) } };
       const len = diffDays(from, to) + 1;
       return { from, to, prev: { from: addDays(from, -len), to: addDays(from, -1) } };
     }

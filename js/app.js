@@ -1,8 +1,8 @@
-import { html, render, useCallback, useEffect, useMemo, useRef, useState } from 'preact';
+import { html, render, useCallback, useEffect, useErrorBoundary, useMemo, useRef, useState } from 'preact';
 import { auth, liveBackend, previewBackend } from './backend.js';
 import { useStore } from './store.js';
 import { resolveRange } from './core/dates.js';
-import { AppContext, Button, Empty, ErrorBox, Field, Head, Icon, IconButton, Logo, Modal, Panel } from './ui.js';
+import { AppContext, Button, Empty, ErrorBox, Field, Head, Icon, Logo, Modal, Panel } from './ui.js';
 import { Dashboard } from './pages/dashboard.js';
 import { Transactions } from './pages/transactions.js';
 import { Accounts } from './pages/accounts.js';
@@ -11,16 +11,17 @@ import { ImportPage } from './pages/import.js';
 import { Settings } from './pages/settings.js';
 import { TxnEditor } from './pages/txn-editor.js';
 
+/** Working pages, in sidebar groups. Pages still to be built are in PLANNED and stay out of the way until they work. */
 const NAV = [
-  ['Overview', [['dashboard', 'Dashboard']]],
-  ['Financial management', [['transactions', 'Transactions'], ['accounts', 'Accounts'], ['income', 'Income'], ['expenses', 'Expenses', 1], ['networth', 'Net Worth', 1]]],
-  ['Financial planning', [['goals', 'Goals', 1], ['forecasting', 'Forecasting', 1]]],
-  ['Financial intelligence', [['analytics', 'Analytics', 1], ['reports', 'Reports', 1]]],
+  ['', [['dashboard', 'Overview']]],
+  ['Financial management', [['transactions', 'Transactions'], ['accounts', 'Accounts'], ['income', 'Income'], ['import', 'Import CSV', 'upload']]],
   ['Configuration', [['settings', 'Settings']]],
 ];
+/** What the phone's More menu holds: every working page that isn't already on the bar. */
+const MORE = [['income', 'Income'], ['import', 'Import CSV', 'upload'], ['settings', 'Settings']];
 const PLANNED = {
-  expenses: ['Expenses', 'Fixed and variable breakdowns, planned against actual, and recurring bills. For now, spending by category is on the dashboard.'],
-  networth: ['Net Worth', 'Asset and liability history, and what drove each change. For now, net worth history is on the dashboard and balances are in Accounts.'],
+  expenses: ['Expenses', 'Fixed and variable breakdowns, planned against actual, and recurring bills. For now, spending by category is on Overview.'],
+  networth: ['Net Worth', 'Asset and liability history, and what drove each change. For now, net worth history is on Overview and balances are in Accounts.'],
   goals: ['Goals', 'Emergency fund, house down payment and debt payoff targets with progress.'],
   forecasting: ['Forecasting', 'Projected net worth, goal dates and what-if scenarios.'],
   analytics: ['Analytics', 'Spending patterns, merchant trends, and work weeks compared with weeks off.'],
@@ -36,15 +37,40 @@ function useRoute() {
 }
 const remember = (key, fallback) => { try { return JSON.parse(localStorage.getItem(key)) ?? fallback; } catch { return fallback; } };
 
-function Sidebar({ page, narrow, setNarrow, open, close, onExit, live }) {
-  return html`<aside class=${`side ${open ? 'open' : ''}`}>
-      <a class="brand" href="#/dashboard" onClick=${close}><${Logo} /><span class="text">Stat Trax</span></a>
-      <nav aria-label="Main">${NAV.map(([group, items]) => html`<div class="group">${group}</div>${items.map(([id, label, soon]) => html`
-        <a class="item" href=${`#/${id}`} title=${label} aria-current=${page === id || (id === 'transactions' && page === 'import') ? 'page' : undefined} onClick=${close}><${Icon} name=${id} /><span class="text">${label}</span>${soon && html`<span class="soon">Soon</span>`}</a>`)}`)}</nav>
-      <div class="foot"><button class="item collapse" onClick=${() => setNarrow(!narrow)} title=${narrow ? 'Expand sidebar' : 'Collapse sidebar'}><${Icon} name="collapse" /><span class="text">Collapse</span></button>
+const current = (on) => (on ? 'page' : undefined);
+
+function Sidebar({ page, narrow, setNarrow, onExit, live }) {
+  const [plans, setPlans] = useState(!!PLANNED[page]);
+  return html`<aside class="side">
+      <a class="brand" href="#/dashboard"><${Logo} /><span class="text">Stat Trax</span></a>
+      <nav aria-label="Main">${NAV.map(([group, items]) => html`${group && html`<div class="group">${group}</div>`}${items.map(([id, label, icon]) => html`
+        <a class="item" href=${`#/${id}`} title=${label} aria-current=${current(page === id)}><${Icon} name=${icon || id} /><span class="text">${label}</span></a>`)}`)}
+        <div class="plans" style="margin-top:14px"><button class="item planned" aria-expanded=${plans} onClick=${() => setPlans(!plans)}><span>In development</span><${Icon} name="down" size=${14} cls="chev" /></button>
+          ${plans && Object.entries(PLANNED).map(([id, [label]]) => html`<a class="item planned" href=${`#/${id}`} aria-current=${current(page === id)}><${Icon} name=${id} /><span class="text">${label}</span></a>`)}</div></nav>
+      <div class="foot"><button class="item" onClick=${() => setNarrow(!narrow)} title=${narrow ? 'Expand sidebar' : 'Collapse sidebar'}><${Icon} name="collapse" /><span class="text">Collapse</span></button>
         <button class="item" onClick=${onExit} title=${live ? 'Sign out' : 'Leave preview'}><${Icon} name="signout" /><span class="text">${live ? 'Sign out' : 'Leave preview'}</span></button></div>
-    </aside><div class="scrim" onClick=${close}></div>`;
+    </aside>`;
 }
+
+/** Phone navigation: the four places used most, with adding a transaction under the thumb. */
+function TabBar({ page, onAdd, onMore, menu }) {
+  const tab = (id, label) => html`<a href=${`#/${id}`} aria-current=${current(page === id)}><${Icon} name=${id} size=${21} />${label}</a>`;
+  return html`<nav class="tabbar" aria-label="Main">${tab('dashboard', 'Overview')}${tab('transactions', 'Transactions')}
+    <button class="add" aria-label="Add transaction" onClick=${onAdd}><span><${Icon} name="plus" size=${23} /></span></button>
+    ${tab('accounts', 'Accounts')}<button aria-current=${current(page !== 'dashboard' && page !== 'transactions' && page !== 'accounts')} aria-expanded=${menu} onClick=${onMore}><${Icon} name="more" size=${21} />More</button></nav>`;
+}
+function MoreMenu({ page, onClose, onExit, live }) {
+  return html`<${Modal} title="More" onClose=${onClose}><nav class="menu-list" aria-label="More pages">${MORE.map(([id, label, icon]) => html`<a href=${`#/${id}`} aria-current=${current(page === id)} onClick=${onClose}><${Icon} name=${icon || id} size=${20} />${label}</a>`)}
+    <div class="rule"></div><button onClick=${() => { onClose(); onExit(); }}><${Icon} name="signout" size=${20} />${live ? 'Sign out' : 'Leave preview'}</button><div class="rule"></div></nav>
+    <div class="plan-list small"><span>In development</span>${Object.entries(PLANNED).map(([id, [label]]) => html`<div><${Icon} name=${id} size=${17} />${label}</div>`)}</div><//>`;
+}
+
+/** Keeps a fault on one page from blanking the whole app. */
+function Guard({ children }) {
+  const [error, reset] = useErrorBoundary((e) => console.error(e));
+  return error ? html`<div style="padding-top:60px"><${Panel}><${Empty} action=${html`<div class="row"><${Button} kind="primary" onClick=${reset}>Try again<//><${Button} onClick=${() => location.reload()}>Reload the app<//></div>`}>This page ran into a problem. Your saved data isn’t affected.<//><//></div>` : children;
+}
+const Loading = () => html`<div aria-label="Loading" role="status"><div class="head"><div class="skeleton" style="width:150px;height:24px"></div></div><div class="wealth"><div class="skeleton" style="height:300px"></div><div class="stats">${[1, 2, 3, 4].map(() => html`<div class="skeleton" style="height:72px"></div>`)}</div></div></div>`;
 
 function Main({ backend, onExit, onSignedOut }) {
   const { data, book, actions } = useStore(backend);
@@ -64,22 +90,25 @@ function Main({ backend, onExit, onSignedOut }) {
 
   const dates = useMemo(() => resolveRange(range.preset, { first: book?.firstDate, from: range.from, to: range.to }), [range, book]);
   const ctx = { data, book, actions, route, range, setRange, dates, toast, confirm, attempt, onError, openEditor: setEditor, live: backend.live };
+  const add = () => { if (data?.accounts.length) return setEditor({ mode: 'new' }); if (data) { location.hash = '#/accounts'; toast('Add an account first, then its transactions.'); } };
   const Page = PAGES[route.page];
   const planned = PLANNED[route.page];
   const hasSample = data?.accounts.some((a) => a.is_sample) || data?.transactions.some((t) => t.is_sample);
 
   return html`<${AppContext.Provider} value=${ctx}><div class=${`shell ${narrow ? 'narrow' : ''}`}>
-    <${Sidebar} page=${route.page} narrow=${narrow} setNarrow=${setNarrow} open=${menu} close=${() => setMenu(false)} onExit=${onExit} live=${backend.live} />
-    <div><div class="topbar"><${IconButton} icon="menu" label="Open menu" onClick=${() => setMenu(true)} /><span>Stat Trax</span>${data?.accounts.length > 0 && html`<${Button} kind="primary" icon="plus" onClick=${() => setEditor({ mode: 'new' })}>Add<//>`}</div>
+    <${Sidebar} page=${route.page} narrow=${narrow} setNarrow=${setNarrow} onExit=${onExit} live=${backend.live} />
+    <div style="min-width:0">
     <main class="main">
-      ${data && !backend.live && html`<div class="banner" style="margin-top:14px"><${Icon} name="warn" /><span class="grow">Preview with fictional data. Changes stay in this tab and are lost when you close it.</span></div>`}
-      ${data && backend.live && hasSample && route.page !== 'settings' && html`<div class="banner" style="margin-top:14px"><${Icon} name="warn" /><span class="grow">Sample data is loaded, so these figures include fictional accounts.</span><a class="btn" href="#/settings/data">Remove sample data</a></div>`}
-      ${data && book.missingRates.length > 0 && html`<div class="banner warn" style="margin-top:14px"><${Icon} name="warn" /><span class="grow">No exchange rate is set for ${book.missingRates.join(', ')}, so those accounts are left out of totals.</span><a class="btn" href="#/settings/currency">Set rate</a></div>`}
+      ${data && !backend.live && html`<div class="banner top"><${Icon} name="warn" /><span class="grow">Preview with fictional data. Changes stay in this tab and are lost when you close it.</span></div>`}
+      ${data && backend.live && hasSample && route.page !== 'settings' && html`<div class="banner top"><${Icon} name="warn" /><span class="grow">Sample data is loaded, so these figures include fictional accounts.</span><a class="btn" href="#/settings/data">Remove sample data</a></div>`}
+      ${data && book.missingRates.length > 0 && html`<div class="banner warn top"><${Icon} name="warn" /><span class="grow">No exchange rate is set for ${book.missingRates.join(', ')}, so those accounts are left out of totals.</span><a class="btn" href="#/settings/currency">Set rate</a></div>`}
       ${fail ? html`<div style="padding-top:60px"><${Empty} action=${html`<div class="row">${!fail.notOwner && html`<${Button} kind="primary" onClick=${load}>Try again<//>`}<${Button} onClick=${onExit}>Sign out<//></div>`}>${fail.message}<//></div>`
-      : !data ? html`<div class="stack" style="padding-top:70px" aria-label="Loading">${[40, 100, 100, 70].map((w) => html`<div class="skeleton" style=${`width:${w}%`}></div>`)}</div>`
-      : Page ? html`<${Page} key=${route.page} />`
-      : html`<${Head} title=${planned?.[0] || 'Page not found'} /><${Panel}><${Empty} action=${!planned && html`<a class="btn" href="#/dashboard">Go to dashboard</a>`}>${planned ? html`<p style="color:var(--ink);margin-bottom:6px">Under development</p><p style="max-width:440px">${planned[1]}</p>` : 'That address doesn’t match a page.'}<//><//>`}
+      : !data ? html`<${Loading} />`
+      : Page ? html`<${Guard} key=${route.page}><${Page} /><//>`
+      : html`<${Head} title=${planned?.[0] || 'Page not found'} /><${Panel}><${Empty} action=${!planned && html`<a class="btn" href="#/dashboard">Go to Overview</a>`}>${planned ? html`<p style="color:var(--ink);font-weight:600;margin-bottom:6px">In development</p><p style="max-width:440px">${planned[1]}</p>` : 'That address doesn’t match a page.'}<//><//>`}
     </main></div>
+    <${TabBar} page=${route.page} onAdd=${add} onMore=${() => setMenu(true)} menu=${menu} />
+    ${menu && html`<${MoreMenu} page=${route.page} onClose=${() => setMenu(false)} onExit=${onExit} live=${backend.live} />`}
     ${editor && html`<${TxnEditor} key=${editor.txn?.id || 'new'} ...${editor} onClose=${() => setEditor(null)} />`}
     ${ask && html`<${Modal} title=${ask.title} size="slim" onClose=${() => { ask.resolve(false); setAsk(null); }}><div class="content">${ask.body}</div><footer><${Button} onClick=${() => { ask.resolve(false); setAsk(null); }}>Cancel<//><${Button} kind=${ask.danger ? 'danger' : 'primary'} onClick=${() => { ask.resolve(true); setAsk(null); }}>${ask.action}<//></footer><//>`}
     <${Toasts} items=${toasts} />

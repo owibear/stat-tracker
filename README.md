@@ -22,13 +22,15 @@ Opening `index.html` directly from disk does not work, because browsers block mo
 |---|---|
 | `js/core/finance.js` | Every financial definition. Pages never do their own sums. |
 | `js/core/money.js`, `dates.js` | Exact cents, exact calendar dates, period comparisons |
+| `js/core/insights.js` | What each summary figure means, and the written change summaries |
 | `js/core/entry.js` | Form to transaction rows, and back |
 | `js/core/importer.js` | CSV reading, column detection, rules, duplicate detection |
 | `js/core/seed.js` | Starting categories and sample data |
 | `js/backend.js` | Sign-in and database access (live, and in-memory preview) |
 | `js/store.js` | Loaded data, and the only functions that change it |
 | `js/ui.js`, `js/charts.js`, `css/app.css` | Design system |
-| `js/pages/` | One file per page |
+| `js/pages/` | One file per page, plus `sheets.js` (the detail views) and `txn-row.js` (a transaction in a list) |
+| `CHANGELOG.md` | What changed, what was fixed, and decisions made |
 | `supabase/migrations/` | Database structure, in order |
 | `sw.js` | Clears the previous app's offline copy from devices that used it. Keep it. |
 | `tests/` | Open `/tests/index.html` to run them |

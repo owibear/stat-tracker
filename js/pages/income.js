@@ -1,8 +1,11 @@
 import { html, useMemo, useState } from 'preact';
-import { INCOME_KINDS, SCHEDULES, incomeOf, incomeSummary, nextPayday } from '../core/finance.js';
-import { formatDate, inRangeSafe, monthsBetween, today } from '../core/dates.js';
+import { INCOME_KINDS, SCHEDULES, change, completeMonths, incomeOf, incomeSummary, monthlyAverage, nextPayday } from '../core/finance.js';
+import { knownPrevious } from '../core/insights.js';
+import { formatDate, formatMonth, formatPeriod, inRangeSafe, today } from '../core/dates.js';
 import { centsToInput, formatMoney, formatPercent, parseCents } from '../core/money.js';
-import { Button, Empty, ErrorBox, Field, Head, IconButton, Modal, Panel, RangePicker, Select, useApp, useSave } from '../ui.js';
+import { Button, Delta, Empty, ErrorBox, Field, Head, IconButton, Modal, Panel, RangePicker, Section, Select, Stat, useApp, useSave } from '../ui.js';
+import { FlowSheet } from './sheets.js';
+import { newestFirst } from './txn-row.js';
 
 function SourceForm({ source, onClose }) {
   const { actions, toast } = useApp();
@@ -31,19 +34,30 @@ function SourceForm({ source, onClose }) {
 
 export function Income() {
   const { data, book, dates, actions, attempt, openEditor } = useApp();
-  const [form, setForm] = useState(null);
+  const [form, setForm] = useState(null), [detail, setDetail] = useState(false), [shown, setShown] = useState(25);
   const s = useMemo(() => incomeSummary(book, data.income_sources, dates.from, dates.to), [book, data.income_sources, dates]);
-  const months = Math.max(1, monthsBetween(dates.from, dates.to).length);
-  const list = useMemo(() => data.transactions.filter((t) => inRangeSafe(t.txn_date, dates) && incomeOf(t, book.accountById.get(t.account_id))).sort((a, b) => (a.txn_date < b.txn_date ? 1 : -1)).slice(0, 100), [data.transactions, book, dates]);
+  const prev = useMemo(() => knownPrevious(book, dates), [book, dates]), was = useMemo(() => prev && incomeSummary(book, data.income_sources, prev.from, prev.to).total, [book, data.income_sources, prev]);
+  const done = useMemo(() => completeMonths(book, dates.from, dates.to), [book, dates]), average = monthlyAverage(done, 'income');
+  const list = useMemo(() => data.transactions.filter((t) => inRangeSafe(t.txn_date, dates) && incomeOf(t, book.accountById.get(t.account_id))).sort(newestFirst), [data.transactions, book, dates]);
   const sources = [...data.income_sources].sort((a, b) => !!a.archived_at - !!b.archived_at || a.name.localeCompare(b.name));
-  const nameOf = (id) => data.income_sources.find((x) => x.id === id)?.name;
+  const nameOf = (id) => data.income_sources.find((x) => x.id === id)?.name, count = (n) => `${n} payment${n === 1 ? '' : 's'}`;
+  const cards = [['Net income', 'income', formatMoney(s.total.net), was ? html`<${Delta} change=${change(s.total.net, was.net)} />` : count(s.total.count)],
+    ['Monthly average', 'calendar', average == null ? '—' : formatMoney(average), average == null ? 'Needs a full month' : done.length === 1 ? formatMonth(done[0].key) : `Over ${done.length} full months`],
+    ['Gross pay', 'wallet', s.total.withGross ? formatMoney(s.total.gross) : '—', s.total.withGross ? `From ${count(s.total.withGross)}` : 'None recorded'],
+    ['Payroll deductions', 'reports', s.total.withGross ? formatMoney(s.total.deductions) : '—', s.total.withGross ? `${formatPercent(s.total.deductions / s.total.gross)} of gross` : '']];
+  const plan = (x) => (x.schedule === 'custom' ? `Every ${x.interval_days} days` : SCHEDULES[x.schedule]);
   return html`<${Head} title="Income"><${RangePicker} /><${Button} kind="primary" icon="plus" disabled=${!data.accounts.length} onClick=${() => openEditor({ mode: 'new', preset: { type: 'income' } })}>Record income<//><//>
-    <div class="metrics">${[['Net income', formatMoney(s.total.net), `${s.total.count} payment${s.total.count === 1 ? '' : 's'}`], ['Monthly average', formatMoney(Math.round(s.total.net / months)), months > 1 ? `Over ${months} calendar months` : 'Over this month'],
-      ['Gross pay', s.total.withGross ? formatMoney(s.total.gross) : '—', s.total.withGross ? `From ${s.total.withGross} payment${s.total.withGross === 1 ? '' : 's'} with gross recorded` : 'No gross pay recorded'], ['Payroll deductions', s.total.withGross ? formatMoney(s.total.deductions) : '—', s.total.withGross ? `${formatPercent(s.total.deductions / s.total.gross)} of gross, not counted as spending` : '']].map(([l, v, sub]) => html`<div class="metric"><div class="label">${l}</div><div class="value">${v}</div><div class="sub">${sub}</div></div>`)}</div>
+    <${Section} title="Summary" when=${formatPeriod(dates)} note=${prev ? `Compared with ${formatPeriod(prev)}` : null}><div class="stats">${cards.map(([label, icon, value, sub]) => html`<${Stat} key=${label} label=${label} icon=${icon} tone="green" value=${value} sub=${sub} onClick=${() => setDetail(true)} />`)}</div><//>
     <div class="stack">
-      <${Panel} title="Income sources" flush actions=${html`<${Button} onClick=${() => setForm({})}>Add source<//>`}>${sources.length ? html`<table><thead><tr><th>Source</th><th class="hide-sm">Schedule</th><th>Next payday</th><th class="num">This period</th><th><span class="sr">Actions</span></th></tr></thead><tbody>${sources.map((x) => { const next = x.archived_at ? null : nextPayday(x, today()); return html`<tr key=${x.id} class=${x.archived_at ? 'off' : ''}><td>${x.name}${x.is_sample && html` <span class="tag">Sample</span>`}<div class="small faint">${INCOME_KINDS[x.kind]}</div></td><td class="hide-sm muted">${x.schedule === 'custom' ? `Every ${x.interval_days} days` : SCHEDULES[x.schedule]}</td><td>${next ? formatDate(next) : html`<span class="faint">—</span>`}${next && x.expected_net_cents != null && html`<div class="small faint">About ${formatMoney(x.expected_net_cents)}</div>`}</td><td class="num">${formatMoney(s.rows.find((r) => r.id === x.id)?.net || 0)}</td>
-        <td><div class="actions"><${IconButton} icon="edit" label="Edit source" onClick=${() => setForm({ source: x })} /><${IconButton} icon=${x.archived_at ? 'restore' : 'archive'} label=${x.archived_at ? 'Restore source' : 'Archive source'} onClick=${() => attempt(() => actions.update('income_sources', x.id, { archived_at: x.archived_at ? null : new Date().toISOString() }), x.archived_at ? 'Source restored' : 'Source archived')} /></div></td></tr>`; })}</tbody></table>` : html`<${Empty}>Add your employer and any other sources to track them separately.<//>`}<//>
-      <${Panel} title="Payments" flush>${list.length ? html`<table><thead><tr><th>Date</th><th>From</th><th class="hide-sm num">Gross</th><th class="hide-sm num">Deductions</th><th class="num">Net</th></tr></thead><tbody>${list.map((t) => html`<tr key=${t.id} class="click" onClick=${() => openEditor({ mode: 'edit', txn: t })}><td style="white-space:nowrap">${formatDate(t.txn_date)}</td><td><span class="main-text">${t.merchant || t.description || 'Income'}</span><span class="small faint">${nameOf(t.income_source_id) || (t.type === 'interest' ? 'Interest earned' : 'No source')}</span></td><td class="hide-sm num muted">${formatMoney(t.gross_cents)}</td><td class="hide-sm num muted">${formatMoney(t.deductions_cents)}</td><td class="num">${formatMoney(t.amount_cents, { currency: book.accountById.get(t.account_id)?.currency })}</td></tr>`)}</tbody></table>` : html`<${Empty}>No income recorded in this period.<//>`}<//>
+      <${Panel} title="Income sources" flush actions=${html`<${Button} onClick=${() => setForm({})}>Add source<//>`}>${sources.length ? html`<table class="fold"><thead><tr><th>Source</th><th class="hide-md">Schedule</th><th>Next payday</th><th class="num">This period</th><th><span class="sr">Actions</span></th></tr></thead><tbody>${sources.map((x) => { const next = x.archived_at ? null : nextPayday(x, today()); return html`<tr key=${x.id} class=${x.archived_at ? 'off' : ''}>
+        <td class="lead"><span style="font-weight:550">${x.name}</span>${x.is_sample && html` <span class="tag">Sample</span>`}<div class="small faint" style="font-weight:400">${INCOME_KINDS[x.kind]}<span class="only-md">, ${plan(x).toLowerCase()}</span></div></td><td class="gone hide-md muted">${plan(x)}</td>
+        <td class="u1" data-l=${next ? 'Next:' : null}>${next ? formatDate(next) : html`<span class="faint hide-sm">—</span>`}${next && x.expected_net_cents != null && html`<div class="small faint">About ${formatMoney(x.expected_net_cents)}</div>`}</td><td class="num end">${formatMoney(s.rows.find((r) => r.id === x.id)?.net || 0)}</td>
+        <td class="u2"><div class="actions"><${IconButton} icon="edit" label=${`Edit ${x.name}`} onClick=${() => setForm({ source: x })} /><${IconButton} icon=${x.archived_at ? 'restore' : 'archive'} label=${`${x.archived_at ? 'Restore' : 'Archive'} ${x.name}`} onClick=${() => attempt(() => actions.update('income_sources', x.id, { archived_at: x.archived_at ? null : new Date().toISOString() }), x.archived_at ? 'Source restored' : 'Source archived')} /></div></td></tr>`; })}</tbody></table>` : html`<${Empty}>Add your employer and any other sources to track them separately.<//>`}<//>
+      <${Panel} title="Payments" flush actions=${list.length > 0 && html`<span class="muted small" style="padding-right:4px">${count(list.length)}</span>`}>${list.length ? html`<table class="fold"><thead><tr><th>Date</th><th>From</th><th class="num">Gross</th><th class="num hide-md">Deductions</th><th class="num">Net</th></tr></thead><tbody>${list.slice(0, shown).map((t) => html`<tr key=${t.id} class="click" onClick=${() => openEditor({ mode: 'edit', txn: t })}>
+        <td class="gone muted" style="white-space:nowrap">${formatDate(t.txn_date)}</td><td class="lead"><button type="button" class="link main-text" style="color:var(--ink);font-weight:550;max-width:100%">${t.merchant || t.description || 'Income'}</button><span class="small faint" style="font-weight:400"><span class="only-sm">${formatDate(t.txn_date)}, </span>${nameOf(t.income_source_id) || (t.type === 'interest' ? 'Interest earned' : 'No source')}</span></td>
+        <td class="gone num muted">${formatMoney(t.gross_cents)}</td><td class="gone hide-md num muted">${formatMoney(t.deductions_cents)}</td><td class="num end up" style="font-weight:550">${formatMoney(t.amount_cents, { currency: book.accountById.get(t.account_id)?.currency, plus: true })}</td></tr>`)}</tbody></table>
+        ${list.length > shown && html`<div class="row" style="padding:10px 16px;border-top:1px solid var(--line)"><span class="faint small grow">Showing ${shown} of ${list.length}</span><${Button} onClick=${() => setShown(shown + 100)}>Show more<//></div>`}` : html`<${Empty}>No income recorded in this period.<//>`}<//>
     </div>
+    ${detail && html`<${FlowSheet} id="income" range=${dates} prev=${prev} onClose=${() => setDetail(false)} />`}
     ${form && html`<${SourceForm} source=${form.source} onClose=${() => setForm(null)} />`}`;
 }

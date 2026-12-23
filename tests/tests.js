@@ -3,6 +3,7 @@ import * as D from '../js/core/dates.js';
 import * as F from '../js/core/finance.js';
 import * as I from '../js/core/importer.js';
 import * as E from '../js/core/entry.js';
+import * as N from '../js/core/insights.js';
 import { defaultCategories, sampleData, seededRandom } from '../js/core/seed.js';
 
 const results = [];
@@ -278,5 +279,70 @@ test('Entry: duplicating a transfer copies both sides under a new link', () => {
 
 test('CSV export defuses spreadsheet formulas', () => { eq(I.csvCell('=SUM(A1)'), "'=SUM(A1)"); eq(I.csvCell('-12.50'), '-12.50'); eq(I.csvCell('a,"b"'), '"a,""b"""'); });
 test('Merchant clean-up', () => { eq(I.cleanMerchant('POS PURCHASE SAVE-MORE FOODS  EDMONTON AB'), 'Save-More Foods'); eq(I.cleanMerchant('Netflix.com'), 'Netflix.com'); eq(I.cleanMerchant('#12'), '#12'); });
+
+/* ---------- summaries, breakdowns and filters ---------- */
+const tot = (l, k = 'cents') => l.reduce((s, x) => s + x[k], 0);
+test('Breakdowns: the parts of every position measure add up to it', () => {
+  for (const d of ['2025-12-31', '2026-06-15', '2026-12-22']) for (const k of Object.keys(N.POSITION)) {
+    const p = N.positionParts(sb, k, d);
+    eq(tot(p.groups), p.total, `${k} ${d}`); for (const g of p.groups) eq(tot(g.accounts), g.cents, g.key);
+  }
+  const m = book([acct('c', 'chequing', 500), acct('m', 'mortgage', -900, { counts_against_liquid: false })]), p = N.positionParts(m, 'liquid', '2026-02-01');
+  eq([p.total, tot(p.groups), p.leftOut.map((a) => a.cents)], [500, 500, [-900]]);
+});
+test('Breakdowns: every account statement adds up to its balance', () => {
+  for (const d of ['2025-11-15', '2026-07-04', '2026-12-22']) for (const a of sample.accounts) { const s = F.accountStatement(sb, a, d); eq(s.opening + s.moneyIn + s.moneyOut + s.valuation + s.reconciliation, s.balance, a.name); }
+});
+test('Daily spending: purchases, refunds and filters reconcile with the total', () => {
+  const [from, to] = ['2026-01-01', '2026-12-22'], all = F.dailySpending(sb, from, to), f = F.flows(sb, from, to);
+  eq([tot(all, 'spent') - tot(all, 'refunded'), tot(all, 'refunded')], [f.expenses, f.refunds]);
+  if (all.some((d) => d.spent < 0 || d.refunded < 0)) throw new Error('negative bar');
+  const rent = sb.categories.find((c) => c.name === 'Rent').id;
+  const cut = (k) => F.dailySpending(sb, from, to, k), hidden = sb.transactions.filter((t) => t.txn_date >= from && t.txn_date <= to && F.expenseOf(t, sb.accountById.get(t.account_id)) && !F.SPEND_FILTERS.everyday.test(t, sb.categoryById.get(t.category_id)));
+  eq(tot(cut('everyday')) + hidden.reduce((s, t) => s - t.amount_cents, 0), f.expenses); eq(hidden.some((t) => t.category_id === rent), true);
+  eq(F.SPEND_FILTERS.discretionary.test({}, undefined), true, 'uncategorized is never hidden');
+  eq(F.SPEND_FILTERS.discretionary.test({ is_essential: false }, { is_essential: true }), true, 'a transaction overrides its category');
+});
+test('Averages: only finished months with records count', () => {
+  const b = book([acct('c', 'chequing')], [tx('c', '2026-09-20', -100, 'expense'), tx('c', '2026-10-05', -300, 'expense'), tx('c', '2026-11-05', -500, 'expense'), tx('c', '2026-12-05', -9900, 'expense')]);
+  const m = F.completeMonths(b, '2026-01-01', '2026-12-22', '2026-12-22');
+  eq([m.map((x) => x.key), F.monthlyAverage(m, 'expenses')], [['2026-10', '2026-11'], 400]);
+  eq(F.monthlyAverage(F.completeMonths(b, '2026-12-01', '2026-12-22', '2026-12-22'), 'expenses'), null);
+  eq(F.completeMonths(b, '2026-11-01', '2026-12-31', '2026-12-22').map((x) => x.key), ['2026-11'], 'a month still running');
+});
+const two = (now, before) => { // each: [income, { category: spent }]
+  const cs = [...new Set([...Object.keys(now[1]), ...Object.keys(before[1])])].map((id) => ({ id, name: id, parent_id: null }));
+  const mk = ([inc, sp], d) => [...(inc ? [tx('c', d, inc, 'income')] : []), ...Object.entries(sp).map(([k, v]) => tx('c', d, -v, 'expense', { category_id: k }))];
+  return N.explainSurplus(N.comparePeriods(book([acct('c', 'chequing')], [...mk(now, '2026-02-05'), ...mk(before, '2026-01-05')], { categories: cs }), { from: '2026-02-01', to: '2026-02-28' }, { from: '2026-01-01', to: '2026-01-31' }), 'Jan 2026');
+};
+test('Summary: names the main cause and what offset it', () => {
+  const s = two([600000, { Housing: 345000, Groceries: 30000 }], [500000, { Housing: 145000, Groceries: 75660 }]);
+  eq(s.headline, 'Your surplus decreased by $543.40 compared with Jan 2026.');
+  eq(s.reason, 'The largest contributor was a $2,000.00 increase in housing spending, partly offset by higher income and lower groceries spending.');
+  eq(s.rate, 'Your savings rate went from 55.9% to 37.5%, down 18.4 percentage points.');
+});
+test('Summary: shortfalls, articles and no false offsets', () => {
+  eq(two([100000, { Dining: 180000 }], [100000, { Dining: 100000 }]).headline, 'You spent $800.00 more than you earned, compared with a surplus of $0.00 in Jan 2026.');
+  eq(two([100000, { Dining: 180000 }], [100000, { Dining: 100000 }]).reason, 'The largest contributor was an $800.00 increase in dining spending.');
+  eq(two([100000, { Dining: 50000 }], [0, { Dining: 50000 }]).headline, 'You kept $500.00 more than you spent, compared with a shortfall of $500.00 in Jan 2026.');
+  eq(two([100000, { Dining: 50010, Fuel: 990 }], [100000, { Dining: 60000, Fuel: 100 }]).reason, 'The largest contributor was a $99.90 decrease in dining spending.');
+});
+test('Summary: tiny changes are neutral', () => {
+  const s = two([400000, { Rent: 100000, Fuel: 20000 }], [300000, { Rent: 1000, Fuel: 20000 }]);
+  eq([s.direction, s.headline, s.reason], [0, 'Your surplus was about the same as in Jan 2026, at $2,800.00.', 'Higher income was balanced by higher rent spending.']);
+  eq([N.isNegligible({ cents: 99, ratio: null }), N.isNegligible({ cents: 2400, ratio: 0.2 }), N.isNegligible({ cents: 2400, ratio: 0.002 }), N.isNegligible({ cents: -543400, ratio: 0.001 })], [true, false, true, false]);
+});
+test('Summary: the effects always add up to the change in surplus', () => {
+  for (let m = 1; m < 12; m++) {
+    const r = (k) => { const s = `2026-${String(k).padStart(2, '0')}-01`; return { from: s, to: D.endOfMonth(s) }; }, c = N.comparePeriods(sb, r(m + 1), r(m));
+    eq(c.now.income - c.before.income - tot(c.categories, 'delta'), c.delta, `month ${m}`);
+    if (/undefined|NaN|null/.test(Object.values(N.explainSurplus(c, 'x')).join(' '))) throw new Error('gap in the sentence');
+  }
+});
+test('Dates: periods are described briefly', () => {
+  const p = (from, to) => D.formatPeriod({ from, to }, '2026-12-22');
+  eq([p('2026-11-01', '2026-11-22'), p('2026-11-01', '2026-11-30'), p('2026-10-01', '2026-12-22'), p('2025-11-01', '2025-11-22'), p('2025-12-30', '2026-01-03'), p('2026-12-01', '2026-12-01')],
+    ['Nov 1 to 22', 'Nov 2026', 'Oct 1 to Dec 22', 'Nov 1 to 22, 2025', 'Dec 30, 2025 to Jan 3, 2026', 'Dec 1']);
+});
 
 export default results;

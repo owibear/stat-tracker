@@ -4,7 +4,7 @@ import { EITHER_WAY, blankForm, composeTxn, formFromTxn, groupOf, suggestCategor
 import { findRule, ruleMatches } from '../core/importer.js';
 import { formatMoney, parseCents } from '../core/money.js';
 import { today } from '../core/dates.js';
-import { AccountSelect, Button, CategorySelect, Check, ErrorBox, Field, Modal, Segmented, Select, useAccountOptions, useApp, useSave } from '../ui.js';
+import { AccountSelect, Button, CategorySelect, Check, ErrorBox, Expand, Field, Modal, Segmented, Select, useAccountOptions, useApp, useSave } from '../ui.js';
 
 const TYPE_OPTIONS = Object.entries(TXN_TYPES);
 const LAST_ACCOUNT = 'stat-trax-last-account';
@@ -62,31 +62,36 @@ export function TxnEditor({ mode, txn, preset, onClose }) {
   };
 
   const outside = { transfer: 'Not recorded', investment_contribution: 'Outside this app (for example, your employer)', debt_repayment: 'Not recorded' }[f.type];
-  return html`<${Modal} title=${mode === 'edit' ? 'Edit transaction' : 'Add transaction'} onClose=${onClose}><form onSubmit=${save}><div class="content form">
+  // What most entries need comes first. The rest waits under "More details", which says how much of it is filled in.
+  const detailKeys = ['description', 'tags', 'notes', 'is_recurring', ...(hasCategory ? CLASSIFICATIONS.map(([k]) => k).filter((k) => k !== 'is_recurring') : [])], filled = detailKeys.filter((k) => f[k] != null && String(f[k]).trim() !== '').length;
+  const [more, setMore] = useState(false);
+  const date = html`<${Field} label="Date"><input type="date" required value=${f.date} onInput=${(e) => set({ date: e.target.value })} /><//>`;
+  const amount = (label) => html`<${Field} label=${label}>${money('amount', { required: true, autofocus: mode === 'new' })}<//>`;
+  return html`<${Modal} title=${mode === 'edit' ? 'Edit transaction' : 'Add transaction'} onClose=${onClose}><form onSubmit=${save}><div class="content form pair">
     <${ErrorBox}>${error}<//>
     <${Field} label="Type"><${Select} value=${f.type} options=${TYPE_OPTIONS} onChange=${setType} /><//>
-    <${Field} label="Date"><input type="date" required value=${f.date} onInput=${(e) => set({ date: e.target.value })} /><//>
-    ${transfer ? html`
-      <${Field} label="From"><${Select} value=${f.fromId} options=${accountOptions} placeholder=${outside} onChange=${(fromId) => set({ fromId })} /><//>
-      <${Field} label="To"><${Select} value=${f.toId} options=${accountOptions} placeholder="Not recorded" onChange=${(toId) => set({ toId })} /><//>
-      <${Field} label=${loanPay ? 'Total payment' : cross ? `Amount sent (${from.currency})` : 'Amount'}>${money('amount', { required: true })}<//>
+    ${transfer ? html`${amount(loanPay ? 'Total payment' : cross ? `Amount sent (${from.currency})` : 'Amount')}
+      <${Field} label="From" cls="full-sm"><${Select} value=${f.fromId} options=${accountOptions} placeholder=${outside} onChange=${(fromId) => set({ fromId })} /><//>
+      <${Field} label="To" cls="full-sm"><${Select} value=${f.toId} options=${accountOptions} placeholder="Not recorded" onChange=${(toId) => set({ toId })} /><//>
       ${cross && html`<${Field} label=${`Amount received (${to.currency})`}>${money('received', { required: true })}<//>`}
       ${loanPay && html`<${Field} label="Interest portion" hint=${parseCents(f.amount) > 0 && parseCents(f.interest) >= 0 && f.interest ? `Principal: ${formatMoney(parseCents(f.amount) - parseCents(f.interest))}` : 'Only the interest counts as an expense.'}>${money('interest')}<//>
         ${parseCents(f.interest) > 0 && html`<${Field} label="Interest category"><${CategorySelect} value=${f.interestCategoryId} onChange=${(interestCategoryId) => set({ interestCategoryId })} /><//>`}`}`
     : html`
-      <${Field} label="Account"><${AccountSelect} required value=${f.accountId} onChange=${(accountId) => set({ accountId })} /><//>
-      ${f.type === 'income' && (f.gross || f.deductions) ? html`<${Field} label="Net deposited"><input disabled value=${gross != null && ded != null ? formatMoney(gross - ded) : ''} placeholder="Gross minus deductions" /><//>` : html`<${Field} label=${account && account.currency !== 'CAD' ? `Amount (${account.currency})` : 'Amount'}>${money('amount', { required: true })}<//>`}
+      ${f.type === 'income' && (f.gross || f.deductions) ? html`<${Field} label="Net deposited"><input disabled value=${gross != null && ded != null ? formatMoney(gross - ded) : ''} placeholder="Gross minus deductions" /><//>` : amount(account && account.currency !== 'CAD' ? `Amount (${account.currency})` : 'Amount')}
       ${EITHER_WAY.has(f.type) && html`<div class="field"><span>Direction</span><${Segmented} label="Direction" value=${f.direction} onChange=${(direction) => set({ direction })} options=${f.type === 'interest' ? [['out', 'Charged'], ['in', 'Earned']] : [['out', 'Decrease'], ['in', 'Increase']]} /></div>`}
-      ${f.type === 'income' && html`<${Field} label="Income source"><${Select} value=${f.sourceId} placeholder="No source" options=${data.income_sources.filter((s) => !s.archived_at || s.id === f.sourceId).map((s) => [s.id, s.name])} onChange=${(sourceId) => set({ sourceId })} /><//>
+      <${Field} label="Account" cls="full-sm"><${AccountSelect} required value=${f.accountId} onChange=${(accountId) => set({ accountId })} /><//>
+      ${f.type === 'income' && html`<${Field} label="Income source" cls="full-sm"><${Select} value=${f.sourceId} placeholder="No source" options=${data.income_sources.filter((s) => !s.archived_at || s.id === f.sourceId).map((s) => [s.id, s.name])} onChange=${(sourceId) => set({ sourceId })} /><//>
         <${Field} label="Gross pay (optional)">${money('gross')}<//><${Field} label="Payroll deductions (optional)">${money('deductions')}<//>`}`}
-    <${Field} label="Merchant or payee">${input('merchant', { maxlength: 200, onBlur: () => { if (!touchedCategory && hasCategory) { const c = suggestCategory(f.merchant, data); if (c) set({ categoryId: c }); } } })}<//>
-    ${hasCategory && html`<${Field} label="Category"><${CategorySelect} value=${f.categoryId} onChange=${(categoryId) => { setTouched(true); set({ categoryId }); }} /><//>`}
+    <${Field} label="Merchant or payee" cls="full-sm">${input('merchant', { maxlength: 200, onBlur: () => { if (!touchedCategory && hasCategory) { const c = suggestCategory(f.merchant, data); if (c) set({ categoryId: c }); } } })}<//>
+    ${hasCategory && html`<${Field} label="Category" cls="full-sm"><${CategorySelect} value=${f.categoryId} onChange=${(categoryId) => { setTouched(true); set({ categoryId }); }} /><//>`}
+    ${date}
     ${ruleWanted && html`<${Check} full checked=${always} onChange=${setAlways}>Always use this category for “${f.merchant.trim()}”${alsoFix.length ? `, including ${alsoFix.length} uncategorized transaction${alsoFix.length > 1 ? 's' : ''} already recorded` : ''}<//>`}
+    <div class="box full"><${Expand} open=${more} onToggle=${() => setMore(!more)}>More details${filled ? html` <span class="faint" style="font-weight:400">(${filled} filled in)</span>` : ''}<//>${more && html`<div class="form" style="padding:4px 14px 16px">
     <${Field} label="Description" full>${input('description', { maxlength: 500 })}<//>
     ${hasCategory && CLASSIFICATIONS.map(([key, yes, no]) => html`<${Field} label=${`${yes} or ${no.toLowerCase()}`}><${Select} value=${f[key] == null ? '' : String(f[key])} onChange=${(v) => set({ [key]: v === '' ? null : v === 'true' })}
       placeholder=${category ? `Category default (${category[key] ? yes : no})` : 'Not set'} options=${[['true', yes], ['false', no]]} /><//>`)}
     ${!hasCategory && html`<${Check} full checked=${f.is_recurring === true} onChange=${(v) => set({ is_recurring: v || null })}>Recurring<//>`}
     <${Field} label="Tags" full hint="Separate with commas.">${input('tags')}<//>
-    <${Field} label="Notes" full><textarea value=${f.notes} onInput=${(e) => set({ notes: e.target.value })}></textarea><//>
+    <${Field} label="Notes" full><textarea value=${f.notes} onInput=${(e) => set({ notes: e.target.value })}></textarea><//></div>`}</div>
   </div><footer>${mode === 'edit' && html`<${Button} kind="danger left" onClick=${remove}>Delete<//>`}<${Button} onClick=${onClose}>Cancel<//><${Button} kind="primary" type="submit" busy=${busy}>Save<//></footer></form><//>`;
 }

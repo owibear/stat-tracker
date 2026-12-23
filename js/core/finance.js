@@ -3,17 +3,17 @@
 // Signs: an amount is its effect on the account. Money in is positive, money out is negative.
 // A liability's balance is negative, so net worth is simply the sum of all balances.
 
-import { addDays, addMonths, diffDays, endOfMonth, minDate, monthKey, monthsBetween, startOfMonth } from './dates.js';
+import { addDays, addMonths, diffDays, endOfMonth, minDate, monthKey, monthsBetween, startOfMonth, today } from './dates.js';
 import { convertCents } from './money.js';
 
 export const ACCOUNT_TYPES = {
   chequing: { label: 'Chequing account', liability: false, access: 'cash' },
   savings: { label: 'Savings account', liability: false, access: 'cash' },
   credit_card: { label: 'Credit card', liability: true, access: 'liability' },
-  tfsa: { label: 'TFSA', liability: false, access: 'investment' },
-  fhsa: { label: 'FHSA', liability: false, access: 'investment' },
-  rrsp: { label: 'RRSP', liability: false, access: 'restricted' },
-  dcpp: { label: 'Defined contribution pension', liability: false, access: 'restricted' },
+  tfsa: { label: 'TFSA', liability: false, access: 'investment', rule: 'Withdrawals are tax-free at any time. The contribution room comes back on January 1 of the next year.' },
+  fhsa: { label: 'FHSA', liability: false, access: 'investment', conditional: true, rule: 'Tax-free only when withdrawn for a qualifying first home. Any other withdrawal is taxed as income, and the contribution room is not returned.' },
+  rrsp: { label: 'RRSP', liability: false, access: 'restricted', rule: 'Withdrawals are taxed as income, apart from the Home Buyers’ Plan and the Lifelong Learning Plan.' },
+  dcpp: { label: 'Defined contribution pension', liability: false, access: 'restricted', rule: 'Generally locked in until retirement, with few exceptions.' },
   investment: { label: 'General investment account', liability: false, access: 'investment' },
   vehicle_loan: { label: 'Vehicle loan', liability: true, access: 'liability', loan: true },
   mortgage: { label: 'Mortgage', liability: true, access: 'liability', loan: true },
@@ -169,7 +169,7 @@ export const inRange = (t, from, to) => t.txn_date >= from && t.txn_date <= to;
 
 /** Income, spending and where the money went between two dates inclusive, in CAD. */
 export function flows(book, from, to) {
-  const f = { income: 0, expenses: 0, refunds: 0, interestPaid: 0, debtPayments: 0, loanPrincipal: 0, contributions: 0, count: 0 };
+  const f = { income: 0, expenses: 0, refunds: 0, interestPaid: 0, debtPayments: 0, cardPayments: 0, loanPrincipal: 0, contributions: 0, count: 0 };
   for (const t of book.transactions) {
     if (!inRange(t, from, to)) continue;
     const a = book.accountById.get(t.account_id);
@@ -181,7 +181,7 @@ export function flows(book, from, to) {
     if (t.type === 'refund') f.refunds += amt;
     if (t.type === 'interest' && expenseOf(t, a)) f.interestPaid -= amt;
     const loan = ACCOUNT_TYPES[a.type]?.loan;
-    if (t.type === 'debt_repayment' && a.is_liability) { f.debtPayments += amt; if (loan) f.loanPrincipal += amt; }
+    if (t.type === 'debt_repayment' && a.is_liability) { f.debtPayments += amt; f[loan ? 'loanPrincipal' : 'cardPayments'] += amt; }
     if (t.type === 'interest' && loan) f.loanPrincipal += amt;
     if (t.type === 'investment_contribution' && !a.is_liability && (a.accessibility === 'investment' || a.accessibility === 'restricted')) f.contributions += amt;
   }
@@ -246,16 +246,54 @@ export function monthlyFlows(book, from, to) {
   });
 }
 
-/** Spending per day, including days with none. */
-export function dailySpending(book, from, to) {
-  const n = diffDays(from, to) + 1;
-  const out = Array.from({ length: n }, (_, i) => ({ date: addDays(from, i), cents: 0 }));
+/**
+ * Ways to narrow a spending chart while investigating. They never change a total: whatever a filter hides is
+ * reported next to the chart. Purchases with no category have no classification, so they are always shown.
+ */
+export const SPEND_FILTERS = {
+  all: { label: 'All', hides: '', test: () => true },
+  discretionary: { label: 'Discretionary', hides: 'essential spending', test: (t, c) => classify(t, 'is_essential', c) !== true },
+  everyday: { label: 'No fixed bills', hides: 'fixed recurring bills', test: (t, c) => !(classify(t, 'is_fixed', c) === true && classify(t, 'is_recurring', c) === true) },
+};
+
+/** Spending per day, including days with none. `cents` is purchases minus refunds; the two are also kept apart. */
+export function dailySpending(book, from, to, filter = 'all') {
+  const n = diffDays(from, to) + 1, { test } = SPEND_FILTERS[filter];
+  const out = Array.from({ length: n }, (_, i) => ({ date: addDays(from, i), cents: 0, spent: 0, refunded: 0, count: 0 }));
   for (const t of book.transactions) {
     if (!inRange(t, from, to)) continue;
     const a = book.accountById.get(t.account_id);
-    if (a && expenseOf(t, a)) out[diffDays(from, t.txn_date)].cents -= book.toBase(t.amount_cents, a.id);
+    if (!a || !expenseOf(t, a) || !test(t, book.categoryById.get(t.category_id))) continue;
+    const amt = -book.toBase(t.amount_cents, a.id), d = out[diffDays(from, t.txn_date)];
+    d.cents += amt;
+    d.count++;
+    if (amt > 0) d.spent += amt; else d.refunded -= amt;
   }
   return out;
+}
+
+/**
+ * Whole, finished calendar months inside a range that have records from their first week on.
+ * Averages use only these, so a month in progress or one from before you started recording can't drag them down.
+ */
+export function completeMonths(book, from, to, now = today()) {
+  if (!book.firstTxn) return [];
+  const known = addDays(book.firstTxn, -6);
+  return monthlyFlows(book, from, to).filter((m) => !m.partial && m.to <= now && m.from >= known);
+}
+/** The mean of one measure over those months, or null when there are none. */
+export const monthlyAverage = (months, key) => (months.length ? Math.round(months.reduce((s, m) => s + m[key], 0) / months.length) : null);
+
+/** How an account got from its opening balance to its balance on a date. The parts always add up exactly. */
+export function accountStatement(book, account, date) {
+  const x = { opening: account.opening_balance_cents, moneyIn: 0, moneyOut: 0, valuation: 0, reconciliation: 0, balance: book.balance(account.id, date) };
+  if (x.balance == null) return null;
+  for (const t of book.transactions) {
+    if (t.account_id !== account.id || t.txn_date < account.opening_date || t.txn_date > date) continue;
+    x[t.amount_cents > 0 ? 'moneyIn' : 'moneyOut'] += t.amount_cents;
+  }
+  for (const g of book.ledgers.get(account.id).gaps) if (g.date <= date) x[g.kind === 'valuation' ? 'valuation' : 'reconciliation'] += g.amount;
+  return x;
 }
 
 /** Net worth points for a chart: daily for short ranges, then weekly, then month ends. */
