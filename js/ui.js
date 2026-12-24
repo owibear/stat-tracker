@@ -19,7 +19,7 @@ const PATHS = {
   drop: 'M12 3s6 7 6 11a6 6 0 0 1-12 0c0-4 6-11 6-11z', box: 'M4 8l8-4 8 4v8l-8 4-8-4zM4 8l8 4 8-4M12 12v8', piggy: 'M12 3v18M16 7H10a3 3 0 0 0 0 5h4a3 3 0 0 1 0 5H8',
 };
 export const Icon = ({ name, size = 16, cls }) => html`<svg class=${cls} width=${size} height=${size} viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d=${PATHS[name]} /></svg>`;
-export const Logo = () => html`<svg width="22" height="22" viewBox="0 0 24 24" aria-hidden="true"><rect x="1" y="1" width="22" height="22" rx="6" fill="var(--blue)" /><path d="M6 16l4-5 3 3 5-7" fill="none" stroke="var(--on-blue)" stroke-width="2.2"stroke-linecap="round" stroke-linejoin="round" /></svg>`;
+export const Logo = () => html`<svg width="22" height="22" viewBox="0 0 24 24" aria-hidden="true"><rect x="1" y="1" width="22" height="22" rx="6" fill="var(--blue)" /><path d="M6 16l4-5 3 3 5-7" fill="none" stroke="var(--on-blue)" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" /></svg>`;
 
 export const Button = ({ kind = '', icon, children, busy, ...rest }) => html`
   <button type="button" ...${rest} class=${`btn ${kind}`} disabled=${busy || rest.disabled}>${icon && html`<${Icon} name=${icon} size=${15} />`}${busy ? 'Working…' : children}</button>`;

@@ -345,4 +345,14 @@ test('Dates: periods are described briefly', () => {
     ['Nov 1 to 22', 'Nov 2026', 'Oct 1 to Dec 22', 'Nov 1 to 22, 2025', 'Dec 30, 2025 to Jan 3, 2026', 'Dec 1']);
 });
 
+/* ---------- markup ---------- */
+// Chrome accepts width="2"height="2" in a template; Safari refuses to draw it, which blanked the app on iPhones.
+const glued = /="[^"$\n]*"[\w-]+|=\$\{[^{}`\n]*\}[\w-]+/;
+const files = ['app', 'ui', 'charts', ...['accounts', 'dashboard', 'import', 'income', 'settings', 'sheets', 'transactions', 'txn-editor', 'txn-row'].map((f) => `pages/${f}`)];
+const sources = await Promise.all(files.map(async (f) => { const r = await fetch(`../js/${f}.js`, { cache: 'no-store' }); return r.ok ? r.text() : null; }));
+test('Markup: there is a space between every pair of attributes', () => {
+  eq([glued.test('a="2"b="3"'), glued.test('a=${x}b="3"'), glued.test('a="2" b=${x} c="3"')], [true, true, false]);
+  sources.forEach((text, i) => { if (!text) throw new Error(`could not read ${files[i]}.js`); eq(text.match(glued)?.[0] ?? null, null, files[i]); });
+});
+
 export default results;
