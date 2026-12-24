@@ -345,6 +345,14 @@ test('Dates: periods are described briefly', () => {
     ['Nov 1 to 22', 'Nov 2026', 'Oct 1 to Dec 22', 'Nov 1 to 22, 2025', 'Dec 30, 2025 to Jan 3, 2026', 'Dec 1']);
 });
 
+test('Entries that will not move the balance today say why', () => {
+  const b = book([acct('c', 'chequing', 1000, { opening_date: '2026-12-10' }), acct('s', 'savings')], [tx('c', '2026-12-24', 305305, 'income'), tx('c', '2026-12-28', -5305, 'expense'), tx('c', '2026-12-23', 100, 'income')], { snapshots: [snap('s', '2026-12-20', 500)] });
+  const why = (id, d) => { const r = F.uncountedReason(b, { account_id: id, txn_date: d }, '2026-12-23'); return r && [r.kind, r.date]; };
+  eq([why('c', '2026-12-24'), why('c', '2026-12-23'), why('c', '2026-12-09'), why('s', '2026-12-20'), why('s', '2026-12-21'), why('', '2026-12-24')], [['future', '2026-12-24'], null, ['opening', '2026-12-10'], ['snapshot', '2026-12-20'], null, null]);
+  eq([...F.upcomingByAccount(b, '2026-12-23')], [['c', { cents: 300000, count: 2, next: '2026-12-24' }]]);
+  eq([b.balance('c', '2026-12-23'), b.balance('c', '2026-12-24')], [1100, 306405]);
+});
+
 /* ---------- markup ---------- */
 // Chrome accepts width="2"height="2" in a template; Safari refuses to draw it, which blanked the app on iPhones.
 const glued = /="[^"$\n]*"[\w-]+|=\$\{[^{}`\n]*\}[\w-]+/;

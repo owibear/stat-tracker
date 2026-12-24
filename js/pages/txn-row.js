@@ -1,7 +1,7 @@
 // One transaction in a list. Used on Overview, in accounts, in detail sheets, and for the whole Transactions page on a phone.
 
 import { html } from 'preact';
-import { TRANSFER_TYPES, TXN_TYPES, isOutsideContribution } from '../core/finance.js';
+import { TRANSFER_TYPES, TXN_TYPES, isOutsideContribution, uncountedReason } from '../core/finance.js';
 import { formatDay, formatDate, today } from '../core/dates.js';
 import { formatMoney } from '../core/money.js';
 import { Chip, Icon, useApp } from '../ui.js';
@@ -11,6 +11,15 @@ const lookOf = (t) => (t.type === 'interest' && t.amount_cents > 0 ? ['income', 
 export const isGain = (t) => ['income', 'refund'].includes(t.type) || (t.type === 'interest' && t.amount_cents > 0);
 export const newestFirst = (a, b) => (a.txn_date < b.txn_date ? 1 : a.txn_date > b.txn_date ? -1 : a.id < b.id ? 1 : -1);
 export const titleOf = (t) => t.merchant || t.description || TXN_TYPES[t.type];
+
+/** Says, before and after saving, when an entry won't change the balance today. Empty when it will. */
+export function balanceNote(book, rows) {
+  const r = rows.map((t) => uncountedReason(book, t)).find(Boolean);
+  if (!r) return '';
+  if (r.kind === 'future') return `This is dated after today, so it will show as upcoming and be added to the balance on ${formatDate(r.date)}.`;
+  if (r.kind === 'opening') return `This is before ${r.account.name}’s opening date, ${formatDate(r.date)}. It counts in income and spending, but the balance won’t change.`;
+  return `You entered ${r.account.name}’s balance for ${formatDate(r.date)}, which already includes everything up to then, so the balance won’t change.`;
+}
 
 /** Keeps one row for each movement between accounts: the side the money left, or the only side there is. */
 export function oncePerTransfer(list) {
@@ -31,6 +40,6 @@ export function TxnRow({ t, plain, pick }) {
   const where = other ? (plain === 'account' ? `${t.amount_cents < 0 ? 'To' : 'From'} ${b?.name}` : t.amount_cents < 0 ? `${a?.name} to ${b?.name}` : plain ? `${a?.name} from ${b?.name}` : `${b?.name} to ${a?.name}`)
     : [kind, plain !== 'account' && a?.name].filter(Boolean).join(' · ');
   const day = t.txn_date.slice(0, 4) === today().slice(0, 4) ? formatDay(t.txn_date) : formatDate(t.txn_date);
-  return html`<button type="button" class=${`item-row ${pick?.on ? 'on' : ''}`} aria-pressed=${pick ? pick.on : undefined} onClick=${pick ? pick.toggle : () => openEditor({ mode: 'edit', txn: t })}>${pick ? html`<span class="tick"><${Icon} name="check" size=${18} /></span>` : html`<${Chip} icon=${icon} tone=${tone} />`}<span class="main"><span class="title">${titleOf(t)}</span><span class="meta">${day} · ${where}</span></span>
+  return html`<button type="button" class=${`item-row ${pick?.on ? 'on' : ''}`} aria-pressed=${pick ? pick.on : undefined} onClick=${pick ? pick.toggle : () => openEditor({ mode: 'edit', txn: t })}>${pick ? html`<span class="tick"><${Icon} name="check" size=${18} /></span>` : html`<${Chip} icon=${icon} tone=${tone} />`}<span class="main"><span class="title">${titleOf(t)}</span><span class="meta">${t.txn_date > today() && html`<b style="color:var(--amber)">Upcoming</b> · `}${day} · ${where}</span></span>
     <span class=${`amt ${isGain(t) ? 'up' : ''}`}>${formatMoney(other && !plain ? Math.abs(t.amount_cents) : t.amount_cents, { currency: a?.currency, plus: isGain(t) })}</span></button>`;
 }

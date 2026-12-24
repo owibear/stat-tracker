@@ -5,7 +5,7 @@ import { RANGE_PRESETS, formatDate, formatPeriod, maxDate, minDate, resolveRange
 import { formatMoney } from '../core/money.js';
 import { AccountSelect, Button, CategorySelect, Empty, ErrorBox, Field, Head, Icon, IconButton, Panel, Select, useAccountOptions, useApp, useCategoryOptions, useNarrow, useSave } from '../ui.js';
 import { lastAccount, rememberAccount } from './txn-editor.js';
-import { TxnRow, isGain, titleOf } from './txn-row.js';
+import { TxnRow, balanceNote, isGain, titleOf } from './txn-row.js';
 
 /** One line: type, Tab, Enter. Keeps the date and account for the next one. On a phone, the Add button does this job. */
 function QuickEntry() {
@@ -23,7 +23,8 @@ function QuickEntry() {
       const { rows } = composeTxn(transfer ? { ...f, fromId: f.accountId } : f, { accountById: book.accountById, transactions: data.transactions });
       await actions.saveTxns(rows);
       rememberAccount(f.accountId);
-      toast(`Added ${formatMoney(Math.abs(rows[0].amount_cents))}`);
+      const note = balanceNote(book, rows);
+      toast(`Added ${formatMoney(Math.abs(rows[0].amount_cents))}${note ? `. ${note}` : ''}`);
     });
     if (ok) { setF(fresh({ date: f.date, accountId: f.accountId, type: f.type })); setTouched(false); first.current?.focus(); }
   };
@@ -131,7 +132,7 @@ export function Transactions() {
           ${th('date', 'Date')}${th('merchant', 'Merchant')}${th('account', 'Account')}${th('category', 'Category')}${th('type', 'Type', 'hide-md')}${th('amount', 'Amount', 'num')}<th><span class="sr">Actions</span></th></tr></thead>
         <tbody>${view.map((t) => { const a = book.accountById.get(t.account_id), other = partner(t), edit = () => openEditor({ mode: 'edit', txn: t }); return html`<tr key=${t.id} class=${`click ${picked.has(t.id) ? 'sel' : ''}`} onClick=${edit}>
           <td onClick=${(e) => e.stopPropagation()}><input type="checkbox" aria-label=${`Select ${titleOf(t)}`} checked=${picked.has(t.id)} onChange=${() => toggle(t.id)} /></td>
-          <td style="white-space:nowrap" class="muted">${formatDate(t.txn_date)}</td>
+          <td style="white-space:nowrap" class="muted">${formatDate(t.txn_date)}${t.txn_date > today() && html` <span class="tag warn">Upcoming</span>`}</td>
           <td><span class="main-text" style="font-weight:550">${titleOf(t)}</span>${(t.tags?.length > 0 || t.notes) && html`<span class="main-text small faint">${[...(t.tags || []).map((x) => `#${x}`), t.notes].filter(Boolean).join(' · ')}</span>`}</td>
           <td class="muted">${a?.name}</td>
           <td>${other ? html`<span class="muted">${t.amount_cents < 0 ? 'To' : 'From'} ${book.accountById.get(other.account_id)?.name}</span>` : isOutsideContribution(t) ? html`<span class="muted">From outside</span>` : loose.has(t.id) ? html`<span class="tag">One-sided</span>` : catName(t) || (['expense', 'refund'].includes(t.type) ? html`<span class="tag warn">Uncategorized</span>` : t.income_source_id ? html`<span class="muted">${data.income_sources.find((s) => s.id === t.income_source_id)?.name}</span>` : html`<span class="faint">—</span>`)}</td>

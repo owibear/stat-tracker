@@ -25,6 +25,7 @@ No database change. Sign-in, saving and loading code is the same as in Phase 1.
 - The comparison table on Overview ignored the selected date range.
 - "Card and loan payments" included loan principal that was also listed on its own line. Card payments and loan principal are now separate.
 - Tables could be cut off, or make the page scroll sideways, on phones and tablets.
+- An entry dated after today was saved but left out of balances and Overview without a word. It is now marked "Upcoming", shown on its account, and the form says when it will count. The form also says when an entry is before an account's opening date, or already inside a balance you entered.
 - The app showed only a black screen on iPhones. The logo had a missing space in its code, which Safari refuses to draw.
 - Just after an update, a device holding a mix of old and new files showed a blank screen. The app now fetches fresh files and restarts, or explains what is wrong.
 

@@ -4,6 +4,7 @@ import { EITHER_WAY, blankForm, composeTxn, formFromTxn, groupOf, suggestCategor
 import { findRule, ruleMatches } from '../core/importer.js';
 import { formatMoney, parseCents } from '../core/money.js';
 import { today } from '../core/dates.js';
+import { balanceNote } from './txn-row.js';
 import { AccountSelect, Button, CategorySelect, Check, ErrorBox, Expand, Field, Modal, Segmented, Select, useAccountOptions, useApp, useSave } from '../ui.js';
 
 const TYPE_OPTIONS = Object.entries(TXN_TYPES);
@@ -41,6 +42,7 @@ export function TxnEditor({ mode, txn, preset, onClose }) {
     if (!TRANSFER_TYPES.has(type) && transfer) patch.accountId = txn?.account_id || f.fromId || f.toId;
     set(patch);
   };
+  const note = balanceNote(book, (transfer ? [f.fromId, f.toId] : [f.accountId]).map((id) => ({ account_id: id, txn_date: f.date })));
   const save = (e) => {
     e.preventDefault();
     run(async () => {
@@ -51,7 +53,7 @@ export function TxnEditor({ mode, txn, preset, onClose }) {
         await actions.insert('category_rules', { field: 'either', match: 'contains', pattern: f.merchant.trim(), category_id: f.categoryId });
         if (alsoFix.length) await actions.patchTxns(alsoFix, { category_id: f.categoryId });
       }
-      toast(mode === 'edit' ? 'Changes saved' : 'Transaction added');
+      toast(`${mode === 'edit' ? 'Changes saved' : 'Transaction added'}${note ? `. ${note}` : ''}`);
       onClose();
     });
   };
@@ -85,6 +87,7 @@ export function TxnEditor({ mode, txn, preset, onClose }) {
     <${Field} label="Merchant or payee" cls="full-sm">${input('merchant', { maxlength: 200, onBlur: () => { if (!touchedCategory && hasCategory) { const c = suggestCategory(f.merchant, data); if (c) set({ categoryId: c }); } } })}<//>
     ${hasCategory && html`<${Field} label="Category" cls="full-sm"><${CategorySelect} value=${f.categoryId} onChange=${(categoryId) => { setTouched(true); set({ categoryId }); }} /><//>`}
     ${date}
+    ${note && html`<p class="full small" role="status" style="color:var(--amber);margin:0">${note}</p>`}
     ${ruleWanted && html`<${Check} full checked=${always} onChange=${setAlways}>Always use this category for “${f.merchant.trim()}”${alsoFix.length ? `, including ${alsoFix.length} uncategorized transaction${alsoFix.length > 1 ? 's' : ''} already recorded` : ''}<//>`}
     <div class="box full"><${Expand} open=${more} onToggle=${() => setMore(!more)}>More details${filled ? html` <span class="faint" style="font-weight:400">(${filled} filled in)</span>` : ''}<//>${more && html`<div class="form" style="padding:4px 14px 16px">
     <${Field} label="Description" full>${input('description', { maxlength: 500 })}<//>

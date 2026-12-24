@@ -94,7 +94,9 @@ export function Dashboard() {
   if (!data.accounts.length) return html`<${Head} title="Overview" /><${Panel}><${Empty} action=${html`<div class="row wrap" style="justify-content:center"><a class="btn primary" href="#/accounts">Add your accounts</a><a class="btn" href="#/settings/data">Load sample data</a></div>`}>Your financial position appears here once you add an account.<//><//>`;
 
   const close = () => setSheet(null), { cur, old } = x, period = formatPeriod(dates);
-  const recent = oncePerTransfer(data.transactions.filter((t) => inRange(t, dates.from, dates.to))).sort(newestFirst).slice(0, 7);
+  // Entries dated after today are in no total yet, so the next few are listed first: saved money must never look lost.
+  const soon = dates.to === today() ? oncePerTransfer(data.transactions.filter((t) => t.txn_date > dates.to)).sort(newestFirst).slice(-3) : [];
+  const recent = [...soon, ...oncePerTransfer(data.transactions.filter((t) => inRange(t, dates.from, dates.to))).sort(newestFirst).slice(0, 7 - soon.length)];
   const monthName = (m) => `${formatMonth(m.key)}${m.partial ? (m.to === today() ? ' so far' : ', part') : ''}`, hasMonths = x.monthly.some((m) => m.count);
   const faded = x.monthly.some((m) => m.partial) ? 'Faded months are incomplete.' : null;
   const pickMonth = (i) => setSheet({ kind: 'month', month: x.monthly[i] });

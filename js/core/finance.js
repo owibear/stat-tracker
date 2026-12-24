@@ -296,6 +296,29 @@ export function accountStatement(book, account, date) {
   return x;
 }
 
+/**
+ * Why a transaction is saved but doesn't move its account's balance today, or null when it does.
+ * 'future': dated after today. 'opening': before the account's opening balance. 'snapshot': already inside a balance you entered.
+ */
+export function uncountedReason(book, { account_id, txn_date }, now = today()) {
+  const a = book.accountById.get(account_id);
+  if (!a || !txn_date) return null;
+  if (txn_date > now) return { kind: 'future', date: txn_date, account: a };
+  if (txn_date < a.opening_date) return { kind: 'opening', date: a.opening_date, account: a };
+  const date = book.snapshots.reduce((m, s) => (s.account_id === account_id && s.as_of >= txn_date && s.as_of <= now && (!m || s.as_of > m) ? s.as_of : m), null);
+  return date && { kind: 'snapshot', date, account: a };
+}
+/** Recorded transactions dated after today, per account: their sum in the account's currency, how many, and the next date. */
+export function upcomingByAccount(book, now = today()) {
+  const out = new Map();
+  for (const t of book.transactions) {
+    if (t.txn_date <= now) continue;
+    const u = out.get(t.account_id) || out.set(t.account_id, { cents: 0, count: 0, next: t.txn_date }).get(t.account_id);
+    u.cents += t.amount_cents; u.count++; u.next = minDate(u.next, t.txn_date);
+  }
+  return out;
+}
+
 /** Net worth points for a chart: daily for short ranges, then weekly, then month ends. */
 export function netWorthHistory(book, from, to) {
   if (!book.firstAccount || book.firstAccount > to) return [];

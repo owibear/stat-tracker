@@ -1,5 +1,5 @@
 import { html, useMemo, useState } from 'preact';
-import { ACCESSIBILITY, ACCOUNT_TYPES, accountStatement, positionAt } from '../core/finance.js';
+import { ACCESSIBILITY, ACCOUNT_TYPES, accountStatement, positionAt, upcomingByAccount } from '../core/finance.js';
 import { GROUPS } from '../core/insights.js';
 import { addDays, addMonths, diffDays, formatDate, formatDay, isDate, maxDate, startOfMonth, today } from '../core/dates.js';
 import { centsToInput, formatMoney, parseCents } from '../core/money.js';
@@ -89,6 +89,7 @@ function AccountDetail({ account, onClose, onEdit, onBalance }) {
   const gaps = new Map(book.ledgers.get(account.id).gaps.map((x) => [x.date, x.amount]));
   const txns = useMemo(() => data.transactions.filter((t) => t.account_id === account.id).sort(newestFirst), [data.transactions, account.id]), count = txns.length;
   const balance = book.balance(account.id, now) ?? 0, s = accountStatement(book, account, now);
+  const soon = upcomingByAccount(book, now).get(account.id);
   const archive = async () => {
     if (!account.archived_at && balance !== 0 && !(await confirm({ title: 'Archive this account?', action: 'Archive', body: `It still has a balance of ${formatMoney(sign * balance, { currency })}, which will keep counting toward your net worth. If the account is closed, update its balance to zero first.` }))) return;
     if (await attempt(() => actions.update('accounts', account.id, { archived_at: account.archived_at ? null : new Date().toISOString() }), account.archived_at ? 'Account restored' : 'Account archived')) onClose();
@@ -99,6 +100,7 @@ function AccountDetail({ account, onClose, onEdit, onBalance }) {
   const parts = s && (owes ? [['Owed when opened', -s.opening], ['Purchases, interest and other charges', -s.moneyOut], ['Payments and refunds', -s.moneyIn]] : [['Opening balance', s.opening], ['Money in', s.moneyIn], ['Money out', s.moneyOut]]);
   return html`<${Modal} title=${account.name} onClose=${onClose}><div class="content stack">
     <div class="row" style="gap:14px;align-items:flex-start"><${Chip} icon=${g.icon} tone=${g.tone} /><div class="grow"><div class="muted small">${owes ? 'Owing today' : 'Balance today'}</div><div class="big">${formatMoney(sign * balance, { currency })}</div>
+      ${soon && html`<div class="small" style="color:var(--amber)">${formatMoney(soon.cents, { currency, plus: true })} upcoming, ${soon.count > 1 ? `${soon.count} entries, next` : 'on'} ${formatDate(soon.next)}</div>`}
       ${currency !== 'CAD' && html`<div class="faint small">${formatMoney(sign * book.toBase(balance, account.id))} in Canadian dollars</div>`}<div class="muted small">${[type.label, account.institution, account.archived_at && 'Archived'].filter(Boolean).join(' · ')}</div></div></div>
     ${history.points.length > 1 && html`<${LineChart} name=${owes ? 'Owing' : 'Balance'} color=${`var(--${g.tone})`} height=${176} ...${history} />`}
     <div class=${`aside t-${g.tone}`}><b style="color:var(--ink)">${ACCESSIBILITY[account.accessibility]}.</b> ${owes ? (account.counts_against_liquid ? 'Subtracted from both total and liquid net worth.' : 'Subtracted from total net worth, but not from liquid net worth.') : type.rule || `${g.text}.`}</div>
@@ -118,6 +120,7 @@ export function Accounts() {
   const now = today(), before = addDays(startOfMonth(now), -1), openAccount = data.accounts.find((a) => a.id === open);
   const p = useMemo(() => positionAt(book, now), [book]), was = useMemo(() => { const w = positionAt(book, before); return w.tracked ? w : null; }, [book]);
   const last = useMemo(() => { const m = new Map(); const see = (id, d) => { if (d <= now && (!m.has(id) || m.get(id) < d)) m.set(id, d); }; data.transactions.forEach((t) => see(t.account_id, t.txn_date)); data.snapshots.forEach((s) => see(s.account_id, s.as_of)); return m; }, [data]);
+  const soon = useMemo(() => upcomingByAccount(book, now), [book, now]);
   const inBase = (a) => book.toBase(book.balance(a.id, now) ?? 0, a.id);
   const groups = Object.entries(ACCESSIBILITY).map(([key, label]) => {
     const all = data.accounts.filter((a) => a.accessibility === key).sort((a, b) => !!a.archived_at - !!b.archived_at || a.sort_order - b.sort_order), list = all.filter((a) => archived || !a.archived_at);
@@ -131,7 +134,7 @@ export function Accounts() {
       <button type="button" class="group-head" aria-expanded=${on} onClick=${() => setShut({ ...shut, [g.key]: on })}><${Chip} icon=${look.icon} tone=${look.tone} /><span class="grow"><span class="name">${g.label}</span><span class="small faint">${g.live} account${g.live === 1 ? '' : 's'}<span class="hide-sm"> · ${look.text}</span></span></span><span class="value">${formatMoney(g.total)}</span><${Icon} name="down" size=${16} cls="chev" /></button>
       ${on && html`<div class="list" style="border-top:1px solid var(--line)">${g.list.map((a) => { const b = book.balance(a.id, now), cad = a.currency === 'CAD'; return html`<button type="button" key=${a.id} class=${`item-row plain ${a.archived_at ? 'off' : ''}`} onClick=${() => setOpen(a.id)}>
           <span class="main"><span class="title">${a.name}</span><span class="meta">${[ACCOUNT_TYPES[a.type].label, a.institution, ACCOUNT_TYPES[a.type].conditional && a.accessibility !== 'restricted' && 'withdrawal conditions', a.is_sample && 'sample', a.archived_at && 'archived'].filter(Boolean).join(' · ')}</span></span>
-          <span class="amt">${b == null ? html`<span class="faint" style="font-weight:400">Opens ${formatDate(a.opening_date)}</span>` : formatMoney(b, { currency: a.currency })}<small>${!cad && b != null ? `${formatMoney(book.toBase(b, a.id))} CAD` : last.has(a.id) ? `Updated ${formatDay(last.get(a.id))}` : ''}</small></span><${Icon} name="right" size=${14} /></button>`; })}
+          <span class="amt">${b == null ? html`<span class="faint" style="font-weight:400">Opens ${formatDate(a.opening_date)}</span>` : formatMoney(b, { currency: a.currency })}<small>${!cad && b != null ? `${formatMoney(book.toBase(b, a.id))} CAD` : last.has(a.id) ? `Updated ${formatDay(last.get(a.id))}` : ''}</small>${soon.has(a.id) && html`<small style="color:var(--amber)">${formatMoney(soon.get(a.id).cents, { currency: a.currency, plus: true })} upcoming</small>`}</span><${Icon} name="right" size=${14} /></button>`; })}
         ${g.tucked !== 0 && html`<div class="small faint" style="padding:10px 16px;border-top:1px solid var(--line)">The total includes ${formatMoney(g.tucked)} in archived accounts. <button type="button" class="link" onClick=${() => setArchived(true)}>Show them</button></div>`}</div>`}</section>`; })}</div><//>`}
     ${measure && html`<${PositionSheet} id=${measure} date=${now} before=${before} onClose=${() => setMeasure(null)} />`}
     ${openAccount && html`<${AccountDetail} key=${open} account=${openAccount} onClose=${() => setOpen(null)} onEdit=${() => setForm({ account: openAccount })} onBalance=${(s) => setSnap({ account: openAccount, snapshot: s })} />`}
