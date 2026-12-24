@@ -2,33 +2,36 @@ import { html, render, useCallback, useEffect, useErrorBoundary, useMemo, useRef
 import { auth, liveBackend, previewBackend } from './backend.js';
 import { useStore } from './store.js';
 import { resolveRange, today } from './core/dates.js';
+import { applyTheme, rememberTheme, rememberedTheme } from './core/theme.js';
 import { AppContext, Button, Empty, ErrorBox, Field, Head, Icon, Logo, Modal, Panel } from './ui.js';
 import { Dashboard } from './pages/dashboard.js';
 import { Transactions } from './pages/transactions.js';
 import { Accounts } from './pages/accounts.js';
 import { Income } from './pages/income.js';
 import { Expenses } from './pages/expenses.js';
+import { Goals } from './pages/goals.js';
 import { Analytics } from './pages/analytics.js';
 import { ImportPage } from './pages/import.js';
 import { Settings } from './pages/settings.js';
 import { TxnEditor } from './pages/txn-editor.js';
+import { RecurringForm } from './pages/schedules.js';
 
 /** Working pages, in sidebar groups. Pages still to be built are in PLANNED and stay out of the way until they work. */
 const NAV = [
   ['', [['dashboard', 'Overview']]],
   ['Financial management', [['transactions', 'Transactions'], ['accounts', 'Accounts'], ['income', 'Income'], ['expenses', 'Expenses'], ['import', 'Import CSV', 'upload']]],
+  ['Financial planning', [['goals', 'Goals']]],
   ['Financial intelligence', [['analytics', 'Analytics']]],
   ['Configuration', [['settings', 'Settings']]],
 ];
 /** What the phone's More menu holds: every working page that isn't already on the bar. */
-const MORE = [['income', 'Income'], ['expenses', 'Expenses'], ['analytics', 'Analytics'], ['import', 'Import CSV', 'upload'], ['settings', 'Settings']];
+const MORE = [['income', 'Income'], ['expenses', 'Expenses'], ['goals', 'Goals'], ['analytics', 'Analytics'], ['import', 'Import CSV', 'upload'], ['settings', 'Settings']];
 const PLANNED = {
   networth: ['Net Worth', 'Asset and liability history, and what drove each change. For now, net worth history is on Overview and balances are in Accounts.'],
-  goals: ['Goals', 'Emergency fund, house down payment and debt payoff targets with progress.'],
   forecasting: ['Forecasting', 'Projected net worth, goal dates and what-if scenarios.'],
   reports: ['Reports', 'Monthly summaries that explain what changed and why.'],
 };
-const PAGES = { dashboard: Dashboard, transactions: Transactions, accounts: Accounts, income: Income, expenses: Expenses, analytics: Analytics, import: ImportPage, settings: Settings };
+const PAGES = { dashboard: Dashboard, transactions: Transactions, accounts: Accounts, income: Income, expenses: Expenses, goals: Goals, analytics: Analytics, import: ImportPage, settings: Settings };
 
 function useRoute() {
   const read = () => { const [path, q] = location.hash.replace(/^#\/?/, '').split('?'); const [page, sub] = path.split('/'); return { page: page || 'dashboard', sub, params: Object.fromEntries(new URLSearchParams(q || '')), key: location.hash }; };
@@ -76,7 +79,7 @@ const Loading = () => html`<div aria-label="Loading" role="status"><div class="h
 function Main({ backend, onExit, onSignedOut }) {
   const { data, book, actions } = useStore(backend);
   const route = useRoute();
-  const [fail, setFail] = useState(null), [toasts, setToasts] = useState([]), [ask, setAsk] = useState(null), [editor, setEditor] = useState(null), [menu, setMenu] = useState(false);
+  const [fail, setFail] = useState(null), [toasts, setToasts] = useState([]), [ask, setAsk] = useState(null), [editor, setEditor] = useState(null), [schedule, setSchedule] = useState(null), [menu, setMenu] = useState(false);
   const [narrow, setNarrowState] = useState(() => remember('stat-trax-narrow', false)), [range, setRangeState] = useState(() => remember('stat-trax-range', { preset: 'this_month' }));
   const setNarrow = (v) => { setNarrowState(v); localStorage.setItem('stat-trax-narrow', v); };
   const setRange = (r) => { setRangeState(r); localStorage.setItem('stat-trax-range', JSON.stringify(r)); };
@@ -92,8 +95,23 @@ function Main({ backend, onExit, onSignedOut }) {
   // An app left open overnight has to move on to the new day, or money due today would still look upcoming.
   const [day, setDay] = useState(today);
   useEffect(() => { const f = () => setDay(today()), timer = setInterval(f, 60000); document.addEventListener('visibilitychange', f); addEventListener('pageshow', f); return () => { clearInterval(timer); document.removeEventListener('visibilitychange', f); removeEventListener('pageshow', f); }; }, []);
+
+  // Bills, pay and transfers on a schedule are recorded once their day has come, however long the app was closed.
+  useEffect(() => {
+    if (!data) return;
+    actions.recordDue(day).then((r) => {
+      if (!r) return;
+      if (r.count) toast(r.count === 1 ? `Recorded ${r.names[0]}` : r.names.length === 1 ? `Recorded ${r.names[0]}, ${r.count} times` : `Recorded ${r.count} repeating entries`);
+      r.errors.forEach((e) => toast(`Couldn’t record ${e}`, true));
+    }).catch((e) => { if (!onError(e)) toast(e.message, true); });
+  }, [data?.recurring, day]);
+
+  const colors = data?.settings.colors;
+  useEffect(() => { if (data) { applyTheme(colors); if (backend.live) rememberTheme(colors); } }, [!data, colors]);
+  useEffect(() => () => applyTheme(rememberedTheme()), []);
+
   const dates = useMemo(() => resolveRange(range.preset, { now: day, first: book?.firstDate, from: range.from, to: range.to }), [range, book, day]);
-  const ctx = { data, book, actions, route, range, setRange, dates, day, toast, confirm, attempt, onError, openEditor: setEditor, live: backend.live };
+  const ctx = { data, book, actions, route, range, setRange, dates, day, toast, confirm, attempt, onError, openEditor: setEditor, openRecurring: setSchedule, live: backend.live };
   const add = () => { if (data?.accounts.length) return setEditor({ mode: 'new' }); if (data) { location.hash = '#/accounts'; toast('Add an account first, then its transactions.'); } };
   const Page = PAGES[route.page];
   const planned = PLANNED[route.page];
@@ -114,6 +132,7 @@ function Main({ backend, onExit, onSignedOut }) {
     <${TabBar} page=${route.page} onAdd=${add} onMore=${() => setMenu(true)} menu=${menu} />
     ${menu && html`<${MoreMenu} page=${route.page} onClose=${() => setMenu(false)} onExit=${onExit} live=${backend.live} />`}
     ${editor && html`<${TxnEditor} key=${editor.txn?.id || 'new'} ...${editor} onClose=${() => setEditor(null)} />`}
+    ${schedule && html`<${RecurringForm} key=${schedule.item?.id || 'new'} ...${schedule} onClose=${() => setSchedule(null)} />`}
     ${ask && html`<${Modal} title=${ask.title} size="slim" onClose=${() => { ask.resolve(false); setAsk(null); }}><div class="content">${ask.body}</div><footer><${Button} onClick=${() => { ask.resolve(false); setAsk(null); }}>Cancel<//><${Button} kind=${ask.danger ? 'danger' : 'primary'} onClick=${() => { ask.resolve(true); setAsk(null); }}>${ask.action}<//></footer><//>`}
     <${Toasts} items=${toasts} />
   </div><//>`;
@@ -166,6 +185,7 @@ function Root() {
   if (view === 'signin') return html`<${SignIn} message=${message} onDone=${() => setView('live')} onPreview=${() => { setPreview(previewBackend()); setView('preview'); }} />`;
   return null;
 }
+applyTheme(rememberedTheme());
 const box = document.getElementById('app');
 box.replaceChildren(); // the "Loading" line from index.html
 render(html`<${Guard}><${Root} /><//>`, box);

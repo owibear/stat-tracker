@@ -5,8 +5,13 @@ import * as I from '../js/core/importer.js';
 import * as E from '../js/core/entry.js';
 import * as N from '../js/core/insights.js';
 import * as P from '../js/core/patterns.js';
+import * as S from '../js/core/schedule.js';
+import * as G from '../js/core/goals.js';
+import * as T from '../js/core/theme.js';
+import { mergeReceipts, parseReceipt } from '../js/core/receipt.js';
 import { defaultCategories, sampleData, seededRandom } from '../js/core/seed.js';
 
+const css = await fetch('../css/app.css', { cache: 'no-store' }).then((r) => r.text());
 const results = [];
 const test = (name, fn) => { try { fn(); results.push({ name, ok: true }); } catch (e) { results.push({ name, ok: false, error: e.message }); } };
 const eq = (got, want, what = '') => {
@@ -418,10 +423,125 @@ test('Patterns: an empty book breaks nothing', () => {
   const b = book([]); eq([P.recurring(b, '2026-01-01'), P.unusual(b, '2026-01-01', '2026-01-31'), P.merchants(b, '2026-01-01', '2026-01-31'), P.compareMonth(b, '2026-01', '2026-01-31').rows, P.expectedMonth(b, '2026-01', {}, '2026-01-31').rows, P.paydayPattern(b, [], '2026-01-01', '2026-01-31').days], [[], [], [], [], [], []]);
 });
 
+/* ---------- repeating entries ---------- */
+
+const every = (frequency, start_date, extra = {}) => ({ id: 'r1', name: 'Rent', type: 'expense', account_id: 'c', to_account_id: null, amount_cents: 145000, category_id: 'home', income_source_id: null, notes: '', frequency, start_date, end_date: null, paused: false, recorded_through: null, ...extra });
+test('Repeating: a bill on the 31st uses the last day of shorter months, then returns to the 31st', () => eq(S.dueBetween(every('monthly', '2026-01-31'), null, '2026-05-31'), ['2026-01-31', '2026-02-28', '2026-03-31', '2026-04-30', '2026-05-31']));
+test('Repeating: every frequency lands on the right dates', () => {
+  eq(S.dueBetween(every('weekly', '2026-12-01'), null, '2026-12-15'), ['2026-12-01', '2026-12-08', '2026-12-15']);
+  eq(S.dueBetween(every('biweekly', '2026-12-20'), null, '2027-01-17'), ['2026-12-20', '2027-01-03', '2027-01-17']);
+  eq(S.dueBetween(every('quarterly', '2026-11-30'), null, '2027-05-30'), ['2026-11-30', '2027-02-28', '2027-05-30']);
+  eq(S.dueBetween(every('yearly', '2024-02-29'), null, '2028-03-01'), ['2024-02-29', '2025-02-28', '2026-02-28', '2027-02-28', '2028-02-29']);
+});
+test('Repeating: only dates after the last recorded one, up to today, are due', () => {
+  eq(S.dueNow(every('monthly', '2026-10-01', { recorded_through: '2026-11-15' }), '2026-12-23'), ['2026-12-01']);
+  eq(S.dueNow(every('monthly', '2026-10-01', { recorded_through: '2026-12-23' }), '2026-12-23'), []);
+  eq(S.dueNow(every('monthly', '2027-01-01'), '2026-12-23'), []);
+  eq(S.dueNow(every('monthly', '2026-10-01', { paused: true }), '2026-12-23'), []);
+  eq(S.dueNow(every('monthly', '2026-10-01', { end_date: '2026-11-30' }), '2026-12-23'), ['2026-10-01', '2026-11-01']);
+});
+test('Repeating: the next date is never past, and is empty when paused or finished', () => {
+  eq(S.nextDue(every('monthly', '2026-10-01', { recorded_through: '2026-12-23' }), '2026-12-23'), '2027-01-01');
+  eq(S.nextDue(every('monthly', '2026-12-23'), '2026-12-23'), '2026-12-23');
+  eq(S.nextDue(every('monthly', '2026-12-23', { recorded_through: '2026-12-23' }), '2026-12-23'), '2027-01-23');
+  eq([S.nextDue(every('monthly', '2026-10-01', { paused: true }), '2026-12-23'), S.nextDue(every('monthly', '2026-10-01', { end_date: '2026-12-01' }), '2026-12-23')], [null, null]);
+});
+test('Repeating: entries are signed like any other, and moving money is not spending', () => {
+  const [rent] = S.rowsForDate(every('monthly', '2026-12-01'), '2026-12-01', { accountById: accts, uid });
+  eq([rent.amount_cents, rent.type, rent.category_id, rent.recurring_id, rent.is_recurring, rent.txn_date], [-145000, 'expense', 'home', 'r1', true, '2026-12-01']);
+  eq(S.rowsForDate(every('biweekly', '2026-12-01', { type: 'income', category_id: null }), '2026-12-01', { accountById: accts, uid })[0].amount_cents, 145000);
+  const pay = S.rowsForDate(every('monthly', '2026-12-01', { type: 'debt_repayment', to_account_id: 'v', category_id: null }), '2026-12-01', { accountById: accts, uid });
+  eq(pay.map((r) => [r.account_id, r.amount_cents]), [['c', -145000], ['v', 145000]]);
+  eq(year(book([chq, visa], pay)).expenses, 0);
+});
+test('Repeating: a transfer between currencies, or a debt payment to a bank account, is refused', () => {
+  const f = { name: 'Move', type: 'transfer', accountId: 'c', toId: 'u', frequency: 'monthly', start: '2026-12-01', end: '' };
+  throws(() => S.composeRecurring(f, 100, accts)); throws(() => S.composeRecurring({ ...f, toId: 'c' }, 100, accts)); throws(() => S.composeRecurring({ ...f, toId: 'v' }, 0, accts));
+  eq(S.composeRecurring({ ...f, toId: 'v', type: 'debt_repayment' }, 100, accts).to_account_id, 'v');
+});
+test('Repeating: monthly cost', () => eq(['weekly', 'biweekly', 'monthly', 'quarterly', 'yearly'].map((f) => S.perMonth(every(f, '2026-12-01', { amount_cents: 12000 }))), [52000, 26000, 12000, 4000, 1000]));
+test('Editing keeps the receipt and the schedule link; a duplicate has neither', () => {
+  const t = tx('c', '2026-12-01', -500, 'expense', { recurring_id: 'r1', receipt_path: 'a/b.jpg', tags: [], notes: '' });
+  const { rows } = E.composeTxn({ ...E.formFromTxn(t, [t]), amount: '6' }, { accountById: accts, transactions: [t], existing: t, uid });
+  eq([rows[0].recurring_id, rows[0].receipt_path], ['r1', 'a/b.jpg']);
+  eq(E.duplicateRows(t, [t], '2026-12-02', uid).map((r) => [r.recurring_id, r.receipt_path]), [[null, null]]);
+});
+
+/* ---------- goals ---------- */
+
+const hold = [acct('c', 'chequing', 500000), acct('s', 'savings', 200000), acct('usd', 'savings', 100000, { currency: 'USD' })], hb = book(hold, [], { rates: { USD: 1400000 } });
+const trip = { id: 'g1', name: 'Trip', target_cents: 400000, target_date: null, archived_at: null }, home = { id: 'g2', name: 'Home', target_cents: 100000, target_date: '2027-06-23', archived_at: null };
+const mv = (goal_id, account_id, amount_cents, move_date = '2026-12-01') => ({ id: uid(), goal_id, account_id, amount_cents, move_date });
+const mvs = [mv('g1', 'c', 100000), mv('g1', 's', 50000), mv('g1', 'c', -20000, '2026-12-10'), mv('g2', 'usd', 10000), mv('g1', 'c', 90000, '2027-01-05')];
+test('Goals: progress adds up by account, in Canadian dollars, and leaves later dates out', () => {
+  const [a, b] = G.goalProgress(hb, [trip, home], mvs, '2026-12-23');
+  eq([a.saved, a.left, a.parts.map((p) => [p.id, p.cents])], [130000, 270000, [['c', 80000], ['s', 50000]]]);
+  eq([b.saved, b.parts[0].cents, b.months, b.perMonth], [14000, 10000, 6, Math.ceil(86000 / 6)]);
+});
+test('Goals: setting money aside changes no balance and no net worth', () => {
+  const held = G.setAside(hb, [trip, home], mvs, '2026-12-23');
+  eq([held.get('c').cents, held.get('c').balance, held.get('c').left], [80000, 500000, 420000]);
+  eq([held.get('usd').cents, held.get('usd').left], [10000, 90000]);
+  eq(nw(hb), 500000 + 200000 + 140000);
+});
+test('Goals: a finished goal holds nothing, but keeps its record', () => {
+  const done = { ...trip, archived_at: '2026-12-20T00:00:00Z' };
+  eq([G.setAside(hb, [done], mvs, '2026-12-23').size, G.goalProgress(hb, [done], mvs, '2026-12-23')[0].saved], [0, 130000]);
+});
+test('Goals: money already spoken for can’t be set aside twice, or taken from a goal that hasn’t got it', () => {
+  const at = { account: hold[0], format: String, free: 420000, inGoal: 80000 };
+  eq([G.checkMove({ ...at, cents: 420000 }), G.checkMove({ ...at, cents: 80000, out: true })], [420000, -80000]);
+  throws(() => G.checkMove({ ...at, cents: 420001 })); throws(() => G.checkMove({ ...at, cents: 80001, out: true })); throws(() => G.checkMove({ ...at, cents: 0 })); throws(() => G.checkMove({ ...at, cents: null }));
+});
+test('Goals: spending below what is set aside is reported, not hidden', () => eq(G.setAside(book(hold, [tx('c', '2026-12-05', -450000, 'expense')]), [trip], mvs, '2026-12-23').get('c').left, -30000));
+test('Goals: the first ten accounts each look different', () => { const looks = [...G.accountLooks(Array.from({ length: 10 }, (_, i) => acct(`a${i}`, 'savings', 0, { sort_order: i }))).values()].map((l) => `${l.tone}${l.striped}`); eq([looks.length, new Set(looks).size], [10, 10]); });
+test('Goals: sample goals never hold more than their accounts have', () => { const held = G.setAside(sb, sample.goals, sample.moves, '2026-12-22'); eq([...held.values()].filter((h) => h.left < 0).map((h) => h.account.name), []); eq(held.size, 4); });
+
+/* ---------- receipts ---------- */
+
+const scan = (text, known = []) => { const r = parseReceipt(text, { now: '2026-12-23', known }); return [r.merchant, r.date, r.cents]; };
+test('Receipt: a grocery receipt with tax', () => eq(scan('SAVE-MORE FOODS #1234\n101 Main Street NW\nTel 780-555-0199\n2026-12-19 17:42\nMILK 2% 4L        6.49\nBREAD   3.99\nSUBTOTAL 10.48\nGST 5% 0.52\nTOTAL   $11.00\nVISA ****1234   11.00\nTHANK YOU'), ['Save-More Foods', '2026-12-19', 1100]));
+test('Receipt: the total after a tip wins, and cash given and change are ignored', () => {
+  eq(scan('The Local Pub\nDec 18, 2026\nTotal 40.00\nTip 8.00\nTotal 48.00')[2], 4800);
+  eq(scan('Corner Market\n12/20/2026\nTOTAL 17.35\nCASH 20.00\nCHANGE 2.65'), ['Corner Market', '2026-12-20', 1735]);
+});
+test('Receipt: common misreadings are corrected', () => eq(scan('Daily Grind\n2O26-12-2O\nSub Tota1 5.0O\nT0TAL 5.25'), ['Daily Grind', '2026-12-20', 525]));
+test('Receipt: dates written in different orders', () => {
+  eq(['22/12/2026', '12/22/26', '26/12/22', '22 Dec 2026', 'DEC 22/26'.replace('/', ', '), 'December 22, 2026', '2026/12/22 14:05'].map((d) => scan(`Shop\n${d}\nTotal 1.00`)[1]), Array(7).fill('2026-12-22'));
+  const r = parseReceipt('Shop\n05/06/2026\nTotal 1.00', { now: '2026-12-23' }); eq([r.date, r.dateSure], ['2026-06-05', false]);
+});
+test('Receipt: future and very old dates are not used', () => eq(scan('Shop\nExpires 12/24/2028\nTotal 1.00')[1], null));
+test('Receipt: a store you have used before is recognized', () => eq(scan('WELCOME TO\n** NOODLE BAR **\nTable 4\nTotal 31.20', ['Noodle Bar', 'Bar'])[0], 'Noodle Bar'));
+test('Receipt: large totals, French labels and amounts under the word', () => { eq(scan('Shop\nTOTAL $1,234.56')[2], 123456); eq(scan('Magasin\nSOUS-TOTAL 10,00\nMONTANT TOTAL 11,50')[2], 1150); eq(scan('Shop\nTOTAL\n$ 23.45\nVisa')[2], 2345); });
+test('Receipt: totals of tax, items and savings are not the total', () => eq(scan('Shop\nTOTAL TAX 9.99\nTOTAL ITEMS 12.00\nTOTAL SAVINGS 99.00\nTOTAL 45.10')[2], 4510));
+test('Receipt: a total line that can’t be read leaves the amount empty instead of using another number', () => eq(scan('Shop\nBANANAS 1.21 kg .40\nSUBTOTAL 61.\nTOTAL $61.')[2], null));
+test('Receipt: a second look fills in only what the first missed', () => {
+  const r = (merchant, date, cents, totalSure) => ({ merchant, date, dateSure: !!date, cents, totalSure });
+  eq(mergeReceipts(r('Shop', null, 121, false), r('Shp', '2026-12-20', 6142, true)), r('Shop', '2026-12-20', 6142, true));
+  eq(mergeReceipts(r('', '2026-12-20', 500, true), r('Shop', '2026-12-01', 900, true)), r('Shop', '2026-12-20', 500, true));
+});
+test('Receipt: nothing readable gives nothing', () => { eq(scan(''), ['', null, null]); eq(scan('~~ .. |\n12'), ['', null, null]); });
+
+/* ---------- colours ---------- */
+
+test('Colors: nothing picked changes nothing, and neither does picking a default', () => { eq(T.themeVars({}), {}); eq(T.themeVars({ blue: '#4F9CF9', background: '#0a0d13' }), {}); eq(T.themeVars({ blue: 'red;}' }), {}); });
+test('Colors: the shown default matches the stylesheet', () => { const names = { background: 'plane', sidebar: 'nav' }; for (const [k, [, v]] of Object.entries(T.COLORS)) if (!css.includes(`--${names[k] || k}: ${v};`)) throw new Error(`${k} is ${v} here but not in app.css`); });
+test('Colors: text stays readable on any background, sidebar and accent', () => {
+  const low = [], tests = ['#000000', '#0a0d13', '#1d3557', '#5c4033', '#777777', '#808080', '#9aa5b1', '#c0ffee', '#ffeedd', '#ffffff', '#ff0000', '#00ff00', '#0000ff'];
+  for (const background of tests) for (const accent of ['#4f9cf9', '#ffffff', '#000000', '#ffff00', '#7a7a7a']) {
+    const v = T.themeVars({ background, sidebar: background, blue: accent, green: accent, coral: accent, amber: accent }), g = (k) => v[`--${k}`] || T.COLORS.background[1], see = (a, b, least) => { const c = T.contrast(g(a), g(b)); if (c < least) low.push(`${a} on ${b} ${c.toFixed(2)} (${background}, ${accent})`); };
+    if (!('--plane' in v)) continue;
+    see('ink', 'surface', 7); see('ink', 'plane', 4.5); see('ink', 'raised', 4.5); see('ink', 'hover', 4.5); see('ink-2', 'surface', 4.5); see('ink-2', 'plane', 4.4); see('ink-3', 'surface', 4.4); see('ink-3', 'plane', 4.4);
+    see('green-text', 'surface', 4.4); see('coral-text', 'surface', 4.4); see('amber-text', 'surface', 4.4); see('link', 'surface', 4.4); see('nav-ink', 'nav', 4.5); see('nav-ink-2', 'nav', 4.4); see('nav-active', 'nav', 4.4);
+    if (v['--on-blue']) see('on-blue', 'blue', 4.4);
+  }
+  eq(low.slice(0, 6), []);
+});
+
 /* ---------- markup ---------- */
 // Chrome accepts width="2"height="2" in a template; Safari refuses to draw it, which blanked the app on iPhones.
 const glued = /="[^"$\n]*"[\w-]+|=\$\{[^{}`\n]*\}[\w-]+/;
-const files = ['app', 'ui', 'charts', ...['accounts', 'dashboard', 'import', 'income', 'expenses', 'analytics', 'settings', 'sheets', 'transactions', 'txn-editor', 'txn-row'].map((f) => `pages/${f}`)];
+const files = ['app', 'ui', 'charts', ...['accounts', 'dashboard', 'import', 'income', 'expenses', 'goals', 'schedules', 'receipt', 'analytics', 'settings', 'sheets', 'transactions', 'txn-editor', 'txn-row'].map((f) => `pages/${f}`)];
 const sources = await Promise.all(files.map(async (f) => { const r = await fetch(`../js/${f}.js`, { cache: 'no-store' }); return r.ok ? r.text() : null; }));
 test('Markup: there is a space between every pair of attributes', () => {
   eq([glued.test('a="2"b="3"'), glued.test('a=${x}b="3"'), glued.test('a="2" b=${x} c="3"')], [true, true, false]);

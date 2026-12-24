@@ -16,6 +16,7 @@ const PATHS = {
   collapse: 'M4 4h16v16H4zM9 4v16', upload: 'M12 16V4M7 9l5-5 5 5M4 20h16', archive: 'M3 5h18v4H3zM5 9v11h14V9M10 13h4', restore: 'M4 12a8 8 0 1 0 3-6L4 8M4 4v4h4', warn: 'M12 4l9 16H3zM12 10v4M12 17v.5', signout: 'M10 4H5v16h5M15 8l4 4-4 4M19 12H9', link: 'M9 15l6-6M8 11l-2 2a4 4 0 0 0 5 5l2-2M16 13l2-2a4 4 0 0 0-5-5l-2 2',
   check: 'M5 12l5 5 9-10', more: 'M4 12a1 1 0 1 0 2 0 1 1 0 1 0-2 0M11 12a1 1 0 1 0 2 0 1 1 0 1 0-2 0M18 12a1 1 0 1 0 2 0 1 1 0 1 0-2 0', right: 'M9 5l7 7-7 7', down: 'M5 9l7 7 7-7', filter: 'M4 6h16M7 12h10M10 18h4', select: 'M4 6l2 2 3-4M4 16l2 2 3-4M13 6h7M13 17h7', clock: 'M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18zM12 7v5l3 2',
   calendar: 'M4 6h16v14H4zM4 10h16M8 3v5M16 3v5', wallet: 'M4 7h15v12H4zM4 7l11-4v4M15 13h.01', card: 'M3 6h18v13H3zM3 10h18M7 15h4', lock: 'M5 11h14v10H5zM8 11V8a4 4 0 0 1 8 0v3', unlock: 'M5 11h14v10H5zM8 11V7a4 4 0 0 1 7.5-2',
+  camera: 'M4 8h3.5L9 5h6l1.5 3H20v11H4zM12 17a4 4 0 1 0 0-8 4 4 0 0 0 0 8z', repeat: 'M4 11V9a3 3 0 0 1 3-3h12M16 3l3 3-3 3M20 13v2a3 3 0 0 1-3 3H5M8 21l-3-3 3-3',
   drop: 'M12 3s6 7 6 11a6 6 0 0 1-12 0c0-4 6-11 6-11z', box: 'M4 8l8-4 8 4v8l-8 4-8-4zM4 8l8 4 8-4M12 12v8', piggy: 'M12 3v18M16 7H10a3 3 0 0 0 0 5h4a3 3 0 0 1 0 5H8',
 };
 export const Icon = ({ name, size = 16, cls }) => html`<svg class=${cls} width=${size} height=${size} viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d=${PATHS[name]} /></svg>`;

@@ -8,7 +8,7 @@ import { today } from './core/dates.js';
 /** Table name -> name used in the app. Listed in an order that satisfies foreign keys. */
 export const TABLES = {
   accounts: 'accounts', categories: 'categories', income_sources: 'income_sources', import_profiles: 'profiles', imports: 'imports',
-  transactions: 'transactions', balance_snapshots: 'snapshots', category_rules: 'rules', app_settings: 'settings',
+  recurring_items: 'recurring', transactions: 'transactions', balance_snapshots: 'snapshots', category_rules: 'rules', goals: 'goals', goal_moves: 'moves', app_settings: 'settings',
 };
 const SESSION_KEY = 'stat-trax-session';
 
@@ -85,6 +85,17 @@ const signedOut = () => Object.assign(new Error('You’ve been signed out. Sign 
 
 /* ---------- Live backend ---------- */
 
+/** Receipt photos: a private bucket, one folder for the owner. Reading one takes the same sign-in as everything else. */
+async function storage(path, { method = 'GET', body, type } = {}) {
+  const token = await freshToken();
+  let res;
+  try {
+    res = await fetch(`${SUPABASE_URL}/storage/v1/object/${path}`, { method, headers: { apikey: SUPABASE_KEY, Authorization: `Bearer ${token}`, ...(type && { 'Content-Type': type }) }, body });
+  } catch { throw new Error('Can’t reach the photo storage. Check your connection and try again.'); }
+  if (!res.ok) { const j = await res.json().catch(() => ({})); throw new Error(`Photo storage error: ${j.message || res.status}.`); }
+  return res;
+}
+
 const FRIENDLY = {
   23503: 'This is still used by other records, so it can’t be removed.',
   23505: 'One with the same name or date already exists.',
@@ -138,6 +149,11 @@ export const liveBackend = {
   update: async (table, id, patch) => (await (await rest(`${table}?id=eq.${id}`, { method: 'PATCH', body: patch, headers: returning })).json())[0],
   remove: async (table, id) => { await rest(`${table}?id=eq.${id}`, { method: 'DELETE' }); },
   saveBatch: async (rows, deleteIds = [], imp = null) => { await rest('rpc/save_batch', { method: 'POST', body: { p_rows: rows, p_delete: deleteIds, p_import: imp } }); },
+  /** Returns false when another device has already recorded these. */
+  recordRecurring: async (id, from, through, rows) => (await rest('rpc/record_recurring', { method: 'POST', body: { p_id: id, p_from: from, p_through: through, p_rows: rows } })).json(),
+  async savePhoto(blob) { const path = `${readSession().user.id}/${crypto.randomUUID()}.jpg`; await storage(`receipts/${path}`, { method: 'POST', body: blob, type: 'image/jpeg' }); return path; },
+  getPhoto: async (path) => (await storage(`authenticated/receipts/${path}`)).blob(),
+  removePhotos: async (paths) => { await storage('receipts', { method: 'DELETE', body: JSON.stringify({ prefixes: paths }), type: 'application/json' }); },
   saveSettings: async (data) => { await rest('app_settings?on_conflict=user_id', { method: 'POST', body: { data }, headers: { Prefer: 'resolution=merge-duplicates' } }); },
   removeSample: async () => { await rest('rpc/remove_sample_data', { method: 'POST', body: {} }); },
   async restore(backup) {
@@ -153,8 +169,8 @@ export function previewBackend() {
   const copy = (x) => structuredClone(x);
   const stamp = (r) => ({ created_at: new Date().toISOString(), updated_at: new Date().toISOString(), ...r });
   const categories = defaultCategories();
-  const s = sampleData(today(), categories);
-  let db = { accounts: s.accounts, categories, income_sources: s.income_sources, import_profiles: [], imports: [], transactions: s.transactions, balance_snapshots: s.snapshots, category_rules: s.rules, app_settings: [{ data: { rotation: s.rotation } }] };
+  const s = sampleData(today(), categories), photos = new Map();
+  let db = { accounts: s.accounts, categories, income_sources: s.income_sources, import_profiles: [], imports: [], recurring_items: s.recurring, goals: s.goals, goal_moves: s.moves, transactions: s.transactions, balance_snapshots: s.snapshots, category_rules: s.rules, app_settings: [{ data: { rotation: s.rotation } }] };
   const wait = () => new Promise((r) => setTimeout(r, 30));
   return {
     live: false,
@@ -175,13 +191,15 @@ export function previewBackend() {
     async remove(table, id) {
       await wait();
       if (table === 'accounts') {
-        if (db.transactions.some((t) => t.account_id === id)) throw new Error(FRIENDLY[23503]);
+        if ([...db.transactions, ...db.goal_moves, ...db.recurring_items].some((t) => t.account_id === id || t.to_account_id === id)) throw new Error(FRIENDLY[23503]);
         db.balance_snapshots = db.balance_snapshots.filter((x) => x.account_id !== id);
       }
+      if (table === 'goals') db.goal_moves = db.goal_moves.filter((m) => m.goal_id !== id);
+      if (table === 'recurring_items') db.transactions.forEach((t) => { if (t.recurring_id === id) t.recurring_id = null; });
       if (table === 'imports') db.transactions = db.transactions.filter((t) => t.import_id !== id);
       if (table === 'categories') {
         if (db.categories.some((c) => c.parent_id === id)) throw new Error(FRIENDLY[23503]);
-        db.transactions.forEach((t) => { if (t.category_id === id) t.category_id = null; });
+        [...db.transactions, ...db.recurring_items].forEach((t) => { if (t.category_id === id) t.category_id = null; });
         db.category_rules = db.category_rules.filter((r) => r.category_id !== id);
       }
       db[table] = db[table].filter((x) => x.id !== id);
@@ -192,12 +210,25 @@ export function previewBackend() {
       db.transactions = db.transactions.filter((t) => !gone.has(t.id)).concat(copy(rows).map(stamp));
       if (imp) db.imports.push(stamp({ ...imp, is_sample: false }));
     },
+    async recordRecurring(id, from, through, rows) {
+      await wait();
+      const item = db.recurring_items.find((r) => r.id === id);
+      if (!item || item.paused || (item.recorded_through ?? null) !== (from ?? null)) return false;
+      item.recorded_through = through;
+      await this.saveBatch(rows);
+      return true;
+    },
+    async savePhoto(blob) { await wait(); const path = `preview/${crypto.randomUUID()}.jpg`; photos.set(path, blob); return path; },
+    async getPhoto(path) { await wait(); if (!photos.has(path)) throw new Error('That photo isn’t in this preview.'); return photos.get(path); },
+    async removePhotos(paths) { await wait(); paths.forEach((p) => photos.delete(p)); },
     async saveSettings(data) { await wait(); db.app_settings = [{ data: copy(data) }]; },
     async removeSample() {
       await wait();
       const ids = new Set(db.accounts.filter((a) => a.is_sample).map((a) => a.id));
       if (db.transactions.some((t) => ids.has(t.account_id) && !t.is_sample)) throw new Error('Some of your own transactions are in sample accounts. Move or delete them first.');
-      for (const t of ['transactions', 'imports', 'balance_snapshots', 'category_rules', 'income_sources', 'accounts']) db[t] = db[t].filter((r) => !r.is_sample);
+      db.recurring_items = db.recurring_items.filter((r) => !r.is_sample && !ids.has(r.account_id) && !ids.has(r.to_account_id));
+      db.goal_moves = db.goal_moves.filter((m) => !m.is_sample && !ids.has(m.account_id));
+      for (const t of ['transactions', 'imports', 'balance_snapshots', 'category_rules', 'goals', 'income_sources', 'accounts']) db[t] = db[t].filter((r) => !r.is_sample);
     },
     async restore(backup) {
       await wait();

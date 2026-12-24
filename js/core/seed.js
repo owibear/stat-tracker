@@ -150,5 +150,14 @@ export function sampleData(now, categories, uid = () => crypto.randomUUID()) {
   }
   const rule = (pattern, category) => ({ id: uid(), field: 'either', match: 'contains', pattern, category_id: cat(category), set_type: null, set_merchant: null, priority: 100, enabled: true, ...s });
   const rules = [rule('Bluebird Coffee', 'Coffee'), rule('Highway Fuels', 'Fuel'), rule('Save-More', 'Groceries'), rule('Streambox', 'Streaming')].filter((r) => r.category_id);
-  return { accounts, income_sources, transactions, snapshots, rules, rotation: { start, on: 7, off: 7 } };
+  // Two bills on a schedule. Everything up to today is already in the history above.
+  const repeat = (name, acct, cents, category, day) => ({ id: uid(), name, type: 'expense', account_id: acct.id, to_account_id: null, amount_cents: cents, category_id: cat(category), income_source_id: null, notes: '', frequency: 'monthly', start_date: addDays(start, day - 1), end_date: null, paused: false, recorded_through: now, ...s });
+  const recurring = [repeat('Prairie Property Management', chq, 145000, 'Rent', 1), repeat('Northline Mobile', visa, 7345, 'Mobile phone', 6)];
+  for (const r of recurring) for (const t of transactions) if (t.merchant === r.name) t.recurring_id = r.id;
+
+  const goal = (name, target_cents, target_date, i) => ({ id: uid(), name, target_cents, target_date, notes: '', sort_order: i, archived_at: null, ...s });
+  const goals = [goal('Three months of expenses', 1200000, null, 0), goal('House down payment', 6000000, addMonths(startOfMonth(now), 30), 1), goal('Trip to Japan', 450000, addMonths(startOfMonth(now), 9), 2)];
+  const aside = (g, acct, cents, back) => ({ id: uid(), goal_id: goals[g].id, account_id: acct.id, amount_cents: cents, move_date: addMonths(now, -back), notes: '', ...s });
+  const moves = [aside(0, sav, 500000, 11), aside(0, sav, 250000, 5), aside(1, fhsa, 700000, 8), aside(1, fhsa, 250000, 3), aside(1, tfsa, 600000, 6), aside(1, sav, 150000, 2), aside(2, sav, 120000, 4), aside(2, chq, 60000, 1)];
+  return { accounts, income_sources, transactions, snapshots, rules, recurring, goals, moves, rotation: { start, on: 7, off: 7 } };
 }

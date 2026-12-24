@@ -24,6 +24,10 @@ Opening `index.html` directly from disk does not work, because browsers block mo
 | `js/core/money.js`, `dates.js` | Exact cents, exact calendar dates, period comparisons |
 | `js/core/insights.js` | What each summary figure means, and the written change summaries |
 | `js/core/patterns.js` | Merchants, repeating bills, unusual purchases, expected amounts, work rotation and paydays |
+| `js/core/schedule.js` | Entries that repeat on a schedule: due dates, and the transactions they become |
+| `js/core/goals.js` | Progress toward goals, and how much of each account is set aside |
+| `js/core/receipt.js`, `js/ocr.js`, `js/ocr-worker.js` | Reading a receipt photo on the device, and finding the store, date and total in it |
+| `js/core/theme.js` | Your own colours, and the readable shades that go with them |
 | `js/core/entry.js` | Form to transaction rows, and back |
 | `js/core/importer.js` | CSV reading, column detection, rules, duplicate detection |
 | `js/core/seed.js` | Starting categories and sample data |
@@ -31,7 +35,7 @@ Opening `index.html` directly from disk does not work, because browsers block mo
 | `js/backend.js` | Sign-in and database access (live, and in-memory preview) |
 | `js/store.js` | Loaded data, and the only functions that change it |
 | `js/ui.js`, `js/charts.js`, `css/app.css` | Design system |
-| `js/pages/` | One file per page, plus `sheets.js` (the detail views) and `txn-row.js` (a transaction in a list) |
+| `js/pages/` | One file per page, plus `sheets.js` (the detail views), `schedules.js` (the repeating entry form), `receipt.js` (the photo part of the transaction form) and `txn-row.js` (a transaction in a list) |
 | `CHANGELOG.md` | What changed, what was fixed, and decisions made |
 | `supabase/migrations/` | Database structure, in order |
 | `sw.js` | Clears the previous app's offline copy from devices that used it. Keep it. |
@@ -53,6 +57,14 @@ Amounts are whole cents, signed by their effect on the account. Liability balanc
 
 **Balances.** An account starts at its opening balance at the start of its opening date, and transactions from that day are added. A balance update is the true balance at the end of its day. The balance is set to it, and any amount the transactions don't explain is recorded as a market change or an unexplained difference. Transactions on or before that day are already inside it, so they can't be counted twice.
 
+**Repeating entries.** Each becomes an ordinary transaction dated on its due date. They are recorded when the app is open, including any that came due while it was closed; nothing runs in the background. Editing or deleting a recorded entry leaves the schedule alone, and deleting a schedule leaves its entries. A schedule and its date marker are saved in one step, so two devices can't record the same one twice. A repeating loan payment is recorded in full, without splitting out interest.
+
+**Goals.** Setting money aside is a note about an account, not a transaction. It never changes a balance, net worth, income or expenses. What is left in an account is its balance minus what unfinished goals hold there. Finishing a goal releases its money.
+
+## Receipts
+
+The photo is read on your own device by Tesseract, an open-source reader, and is not sent to any reading service. The reader's files (about 7 MB) come from jsDelivr the first time, are pinned to one version, and are refused if they differ by a byte. A small copy of the photo is kept in a private Supabase bucket that only the owner's login can open. It is deleted along with its transaction. Backup files do not include the photos.
+
 ## Spending patterns
 
 Each of these is a fixed rule. No AI service is involved.
@@ -69,5 +81,7 @@ Each of these is a fixed rule. No AI service is involved.
 | After payday | Average per day over at least three complete pay periods |
 
 ## Database changes
+
+`0002` adds goals, repeating entries and private receipt photos. Backups made before it can still be restored.
 
 Add a new numbered file to `supabase/migrations/` rather than editing an applied one.

@@ -2,13 +2,17 @@
 
 import { html, useMemo, useState } from 'preact';
 import { change, classify, expenseOf, flows, inRange } from '../core/finance.js';
-import { CADENCES, classSplit, expectedMonth, merchants, recurring } from '../core/patterns.js';
+import { CADENCES, classSplit, expectedMonth, merchantKey, merchants, recurring } from '../core/patterns.js';
+import { nextDue, perMonth } from '../core/schedule.js';
+import { normalizeText } from '../core/importer.js';
 import { knownPrevious } from '../core/insights.js';
 import { diffDays, formatDate, formatDay, formatMonth, formatPeriod, minDate, monthKey, monthsBetween } from '../core/dates.js';
 import { centsToInput, formatMoney, formatPercent, parseCents } from '../core/money.js';
 import { Button, Chip, Delta, Empty, ErrorBox, Expand, Field, Head, Modal, Panel, RangePicker, Section, Select, Stat, useApp, useSave } from '../ui.js';
 import { Categories } from './dashboard.js';
 import { CategorySheet, FlowSheet, ListSheet, MerchantSheet } from './sheets.js';
+import { PhotoButton } from './receipt.js';
+import { ScheduleRow, sortSchedules } from './schedules.js';
 
 const pct = (part, total) => (total > 0 ? formatPercent(Math.max(0, part) / total) : '—');
 
@@ -69,19 +73,24 @@ function Merchants({ prev, open }) {
 }
 
 function Bills({ open }) {
-  const { book, data, day, actions, attempt } = useApp();
+  const { book, data, day, actions, attempt, openRecurring } = useApp();
   const [old, setOld] = useState(false), ignored = data.settings.notRecurring || [];
-  const list = useMemo(() => recurring(book, day, ignored), [book, day, data.settings.notRecurring]), live = list.filter((b) => b.status !== 'stopped'), stopped = list.filter((b) => b.status === 'stopped');
-  const month = live.reduce((s, b) => s + b.perMonth, 0);
-  const row = (b) => { const n = diffDays(day, b.next); return html`<button type="button" class="item-row" key=${`${b.key}${b.expected}`} onClick=${() => open({ kind: 'merchant', id: b.key, bill: b })}><${Chip} icon="calendar" tone=${b.status === 'active' ? 'coral' : b.status === 'late' ? 'amber' : 'slate'} /><span class="main"><span class="title">${b.name}</span><span class="meta">${CADENCES[b.cadence][0]} · ${b.status === 'stopped' ? `last seen ${formatDate(b.last)}` : b.status === 'late' ? html`<b style="color:var(--amber)">expected ${formatDay(b.next)}, not recorded yet</b>` : n <= 0 ? 'due about now' : `next about ${formatDay(b.next)}`}${b.was && html` · <b style=${`color:var(--${b.lastCents > b.was ? 'coral' : 'green'})`}>${b.lastCents > b.was ? 'up' : 'down'} from ${formatMoney(b.was)}</b>`}</span></span><span class="amt">${formatMoney(b.expected)}${b.cadence !== 'monthly' && html`<small>${formatMoney(b.perMonth)} a month</small>`}</span></button>`; };
-  return html`<${Panel} title="Repeating bills" cls="c6" flush actions=${live.length > 0 && html`<span class="muted small" style="padding-right:4px">About ${formatMoney(month, { whole: true })} a month, ${formatMoney(month * 12, { whole: true })} a year</span>`}>
-    ${live.length ? html`<div class="list">${live.map(row)}</div>` : html`<${Empty}>Bills and subscriptions are found on their own once the same merchant has charged a similar amount three times at a steady interval.<//>`}
+  const mine = useMemo(() => sortSchedules(data.recurring.filter((r) => r.type !== 'income'), day), [data.recurring, day]);
+  // A bill that's already on a schedule isn't also listed as one the app noticed.
+  const list = useMemo(() => { const ids = new Set(mine.map((r) => r.id)), known = new Set([...mine.map((r) => normalizeText(r.name)), ...data.transactions.filter((t) => ids.has(t.recurring_id)).map(merchantKey)]); return recurring(book, day, ignored).filter((b) => !known.has(b.key)); }, [book, day, mine, data.settings.notRecurring]), live = list.filter((b) => b.status !== 'stopped'), stopped = list.filter((b) => b.status === 'stopped');
+  const month = live.reduce((s, b) => s + b.perMonth, 0) + mine.filter((r) => r.type === 'expense' && nextDue(r, day)).reduce((s, r) => s + book.toBase(perMonth(r), r.account_id), 0);
+  const row = (b) => { const n = diffDays(day, b.next); return html`<button type="button" class="item-row" key=${`${b.key}${b.expected}`} onClick=${() => open({ kind: 'merchant', id: b.key, bill: b })}><${Chip} icon="calendar" tone=${b.status === 'active' ? 'coral' : b.status === 'late' ? 'amber' : 'slate'} /><span class="main"><span class="title">${b.name}</span><span class="meta">${CADENCES[b.cadence][0]} · ${b.status === 'stopped' ? `last seen ${formatDate(b.last)}` : b.status === 'late' ? html`<b style="color:var(--amber-text)">expected ${formatDay(b.next)}, not recorded yet</b>` : n <= 0 ? 'due about now' : `next about ${formatDay(b.next)}`}${b.was && html` · <b style=${`color:var(--${b.lastCents > b.was ? 'coral' : 'green'}-text)`}>${b.lastCents > b.was ? 'up' : 'down'} from ${formatMoney(b.was)}</b>`}</span></span><span class="amt">${formatMoney(b.expected)}${b.cadence !== 'monthly' && html`<small>${formatMoney(b.perMonth)} a month</small>`}</span></button>`; };
+  return html`<${Panel} title="Repeating bills" cls="c6" flush actions=${html`<${Button} onClick=${() => openRecurring({ preset: { type: 'expense' } })}>Add bill<//>`}>
+    ${month > 0 && html`<p class="muted small" style="padding:0 16px 10px">About ${formatMoney(month, { whole: true })} a month, ${formatMoney(month * 12, { whole: true })} a year</p>`}
+    ${mine.length > 0 && html`<h3 class="list-title">Recorded for you</h3><div class="list">${mine.map((r) => html`<${ScheduleRow} key=${r.id} item=${r} />`)}</div>`}
+    ${live.length > 0 && html`<h3 class="list-title">Noticed in your spending</h3><div class="list">${live.map(row)}</div>`}
+    ${!mine.length && !live.length && html`<${Empty}>Add rent, insurance or a subscription once and it’s recorded for you on its date. Bills you record yourself also appear here once they show a steady pattern.<//>`}
     ${stopped.length > 0 && html`<${Expand} open=${old} onToggle=${() => setOld(!old)}>${stopped.length} that look${stopped.length === 1 ? 's' : ''} to have stopped<//>${old && html`<div class="list">${stopped.map(row)}</div>`}`}
     ${ignored.length > 0 && html`<div class="small faint" style="padding:10px 16px;border-top:1px solid var(--line)">${ignored.length} marked as not repeating. <button type="button" class="link" onClick=${() => attempt(() => actions.saveSettings({ notRecurring: [] }), 'Looking at every merchant again')}>Look again</button></div>`}<//>`;
 }
 
 export function Expenses() {
-  const { book, data, dates, day } = useApp();
+  const { book, data, dates, day, openEditor } = useApp();
   const [sheet, setSheet] = useState(null), prev = useMemo(() => knownPrevious(book, dates), [book, dates]);
   const x = useMemo(() => { const now = flows(book, dates.from, dates.to), end = minDate(dates.to, day), from = book.firstTxn && book.firstTxn > dates.from ? book.firstTxn : dates.from; return { now, was: prev && flows(book, prev.from, prev.to), split: classSplit(book, dates.from, dates.to), wasSplit: prev && classSplit(book, prev.from, prev.to), days: from <= end ? diffDays(from, end) + 1 : 0 }; }, [book, dates, prev, day]);
   const need = x.split.find((s) => s.key === 'is_essential'), needWas = x.wasSplit?.find((s) => s.key === 'is_essential'), daily = x.days ? Math.round(x.now.expenses / x.days) : 0, prevDays = prev ? diffDays(prev.from, prev.to) + 1 : 1;
@@ -89,7 +98,7 @@ export function Expenses() {
   const kind = (s, yes) => setSheet({ kind: 'list', title: `${yes ? s.yes : s.no} spending`, test: (t) => classify(t, s.key, book.categoryById.get(t.category_id)) === yes });
   const listed = sheet?.kind === 'list' ? data.transactions.filter((t) => inRange(t, dates.from, dates.to) && expenseOf(t, book.accountById.get(t.account_id)) && sheet.test(t)) : null;
   if (!data.accounts.length) return html`<${Head} title="Expenses" /><${Panel}><${Empty} action=${html`<a class="btn primary" href="#/accounts">Add an account</a>`}>Add an account and record some spending to see where it goes.<//><//>`;
-  return html`<${Head} title="Expenses"><${RangePicker} /><//>
+  return html`<${Head} title="Expenses"><${RangePicker} /><${PhotoButton} camera onFile=${(photo) => openEditor({ mode: 'new', preset: { type: 'expense' }, photo })}>Scan receipt<//><${Button} kind="primary" icon="plus" onClick=${() => openEditor({ mode: 'new', preset: { type: 'expense' } })}>Add expense<//><//>
     <${Section} title="Summary" when=${formatPeriod(dates)} note=${prev ? `Compared with ${formatPeriod(prev)}` : null}><div class="stats">
       <${Stat} label="Spent" icon="expenses" tone="coral" value=${formatMoney(x.now.expenses)} sub=${delta(x.now.expenses, x.was?.expenses)} onClick=${() => setSheet({ kind: 'flow' })} />
       <${Stat} label="Average per day" icon="calendar" tone="coral" value=${formatMoney(daily)} sub=${x.was ? delta(daily, Math.round(x.was.expenses / prevDays)) : `Over ${x.days} day${x.days === 1 ? '' : 's'}`} onClick=${() => { location.hash = '#/analytics'; }} />

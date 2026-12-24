@@ -43,7 +43,7 @@ export function composeTxn(f, { accountById, transactions, existing = null, uid 
   const shared = { merchant: f.merchant.trim(), description: f.description.trim(), notes: f.notes.trim(), tags: [...new Set(f.tags.split(',').map((s) => s.trim()).filter(Boolean))], ...Object.fromEntries(FLAGS.map((k) => [k, f[k] ?? null])) };
   const group = existing ? groupOf(existing, transactions) : [];
   const old = legs(group);
-  const keep = (row, prev) => ({ category_id: null, income_source_id: null, gross_cents: null, deductions_cents: null, transfer_group: null, import_id: prev?.import_id ?? null, import_key: prev?.import_key ?? null, is_sample: prev?.is_sample ?? false, ...row, id: prev?.id || uid() });
+  const keep = (row, prev) => ({ category_id: null, income_source_id: null, gross_cents: null, deductions_cents: null, transfer_group: null, import_id: prev?.import_id ?? null, import_key: prev?.import_key ?? null, is_sample: prev?.is_sample ?? false, recurring_id: prev?.recurring_id ?? null, receipt_path: prev?.receipt_path ?? null, ...row, id: prev?.id || uid() });
   const deleteIds = group.map((t) => t.id);
 
   if (TRANSFER_TYPES.has(f.type)) {
@@ -98,7 +98,7 @@ const unpaired = (group, used) => group.filter((t) => t.id !== used?.id && t.imp
 /** Fresh copies of a transaction, or of both sides of a transfer, ready to save. */
 export function duplicateRows(t, transactions, date, uid = () => crypto.randomUUID()) {
   const group = t.transfer_group ? uid() : null;
-  return groupOf(t, transactions).map((x) => ({ ...x, id: uid(), txn_date: date, transfer_group: group, import_id: null, import_key: null }));
+  return groupOf(t, transactions).map((x) => ({ ...x, id: uid(), txn_date: date, transfer_group: group, import_id: null, import_key: null, recurring_id: null, receipt_path: null }));
 }
 
 /** Category for a merchant: a rule first, then whatever you last used for it. */

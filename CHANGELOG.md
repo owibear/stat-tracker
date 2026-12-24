@@ -1,5 +1,24 @@
 # Changes
 
+## Goals, repeating entries, receipts and colours (December 2026)
+
+Database change: `supabase/migrations/0002_goals_recurring_receipts.sql`. It only adds; existing records are untouched.
+
+### New
+
+- **Repeating entries.** Rent, bills, pay and transfers are recorded on their date. Set one up under Expenses, under Income, or with *Repeats* when adding a transaction. A bill the app has noticed can be switched over with *Record it for me*.
+- **Add expense** button on the Expenses page.
+- **Goals.** Set money aside from any account, or while recording pay. Each goal shows which accounts its money is in, and each account shows how much is set aside and how much is left.
+- **Receipts.** Take or choose a photo and the store, date and total are filled in to check. The photo stays with the transaction.
+- **Colours.** Settings has a colour picker for the background, the sidebar and each colour in use, with a way back to the defaults. Text and borders adjust to stay readable.
+
+### Known limits
+
+- Repeating entries are recorded when the app is next opened, not while it is closed.
+- A receipt that is crumpled, faded or handwritten may not be read. Anything that can't be found is left empty.
+- Backup files don't include receipt photos.
+- Net Worth, Forecasting and Reports are still in development.
+
 ## Phase 2: spending analytics (December 2026)
 
 No database change. New preferences (work rotation, expected amounts, dismissed items) are kept with your other settings and are part of the backup.
@@ -22,7 +41,7 @@ No database change. New preferences (work rotation, expected amounts, dismissed 
 
 ### Known limits
 
-- Net Worth, Goals, Forecasting and Reports are still in development.
+- Net Worth, Goals, Forecasting and Reports were still in development.
 
 ## Phase 1.5: interface refinement (December 2026)
 

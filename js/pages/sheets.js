@@ -6,7 +6,7 @@ import { ACCOUNT_TYPES, SPEND_FILTERS, change, completeMonths, expenseOf, explai
 import { CADENCES, merchantKey } from '../core/patterns.js';
 import { GROUPS, POSITION, formatPoints, isSteadyRate, positionParts } from '../core/insights.js';
 import { addMonths, formatDate, formatDay, formatMonth, formatMonthShort, formatPeriod, maxDate, monthsBetween, startOfMonth, today } from '../core/dates.js';
-import { formatMoney, formatPercent } from '../core/money.js';
+import { centsToInput, formatMoney, formatPercent } from '../core/money.js';
 import { ColumnChart, LineChart, monthMarks } from '../charts.js';
 import { Delta, Empty, Expand, Modal, Stat, Icon, useApp } from '../ui.js';
 import { TxnRow, newestFirst } from './txn-row.js';
@@ -125,8 +125,10 @@ export function MonthSheet({ month, onClose }) {
 
 /** `id` is the merchant key from patterns.js. `bill` adds what is known about a repeating bill. */
 export function MerchantSheet({ id, bill, onClose }) {
-  const { book, data, day, actions, attempt } = useApp();
+  const { book, data, day, actions, attempt, openRecurring } = useApp();
   const [all, setAll] = useState(false);
+  // Expected amounts are in Canadian dollars, so a bill in another currency starts from what it last cost there.
+  const automate = () => { const t = x.list[0], cad = book.accountById.get(t.account_id).currency === 'CAD'; onClose(); openRecurring({ preset: { type: 'expense', name: x.name, amount: centsToInput(cad ? bill.expected : Math.abs(t.amount_cents)), accountId: t.account_id, categoryId: t.category_id || '', frequency: bill.cadence, start: bill.next } }); };
   const x = useMemo(() => {
     const list = spendingIn(book, data, (t) => merchantKey(t) === id), from = maxDate(startOfMonth(addMonths(day, -11)), startOfMonth(book.firstTxn || day)), cents = (t) => -book.toBase(t.amount_cents, t.account_id);
     const year = list.filter((t) => t.txn_date >= from && t.txn_date <= day), buys = year.filter((t) => cents(t) > 0), total = year.reduce((s, t) => s + cents(t), 0);
@@ -139,7 +141,7 @@ export function MerchantSheet({ id, bill, onClose }) {
     ${bill && html`<div class="box" style="padding:4px 14px"><dl class="kv"><dt>Repeats</dt><dd>${CADENCES[bill.cadence][0]}</dd><dt>${bill.status === 'stopped' ? 'Last charged' : 'Next expected'}</dt><dd>${formatDate(bill.status === 'stopped' ? bill.last : bill.next)}</dd><dt>Amount</dt><dd>${formatMoney(bill.expected)}${bill.was ? html` <span class="faint">was ${formatMoney(bill.was)}</span>` : ''}</dd><dt>Cost per year</dt><dd>${formatMoney(bill.perYear)}</dd></dl></div>`}
     ${x.months.length > 1 && html`<${ColumnChart} label=${`${x.name} by month`} height=${160} series=${[{ name: 'Spent', color: 'var(--coral)' }]} rows=${x.months.map((m) => ({ label: formatMonth(m.key), short: formatMonthShort(m.key), values: [m.cents], partial: day.startsWith(m.key) }))} />`}
     ${x.list.length > 0 && html`<div><h3>All ${count(x.list.length)}</h3><div class="box list">${x.list.slice(0, all ? 200 : 6).map((t) => html`<${TxnRow} key=${t.id} t=${t} />`)}${x.list.length > 6 && !all && html`<${Expand} open=${false} onToggle=${() => setAll(true)}>Show ${x.list.length > 200 ? 'the latest 200' : `all ${x.list.length}`}<//>`}</div></div>`}
-  </div><footer>${bill && html`<button type="button" class="btn left" onClick=${notBill}>Not a repeating bill</button>`}<a class="btn" href=${href({ q: x.name })} onClick=${onClose}>Open in Transactions</a></footer><//>`;
+  </div><footer>${bill && html`<button type="button" class="btn left" onClick=${notBill}>Not a repeating bill</button>`}${bill && bill.status !== 'stopped' && html`<button type="button" class="btn" onClick=${automate}>Record it for me</button>`}<a class="btn" href=${href({ q: x.name })} onClick=${onClose}>Open in Transactions</a></footer><//>`;
 }
 
 export function ListSheet({ title, when, list, onClose }) {

@@ -4,6 +4,7 @@ import { CLASSIFICATIONS, TXN_TYPES } from '../core/finance.js';
 import { applyRule, findRule, ruleMatches, toCsv } from '../core/importer.js';
 import { centsToInput, formatRate, parseRate } from '../core/money.js';
 import { formatDate, today } from '../core/dates.js';
+import { COLORS, applyTheme, contrast, themeVars } from '../core/theme.js';
 import { Button, CategorySelect, Check, Empty, ErrorBox, Field, Head, IconButton, Modal, Panel, Select, downloadFile, useApp, useSave } from '../ui.js';
 
 const plural = (n, w) => `${n} ${w}${n === 1 ? '' : 's'}`;
@@ -111,6 +112,22 @@ function Currency() {
   return html`<${Panel} title="Exchange rates">${codes.length ? html`<form class="stack" style="max-width:360px" onSubmit=${save}><${ErrorBox}>${error}<//><p class="muted">Totals are in Canadian dollars. These rates are applied to all dates, including past ones.</p>${codes.map((c) => html`<${Field} label=${`1 ${c} in CAD`}><input inputmode="decimal" placeholder="0.0000" value=${f[c] || ''} onInput=${(e) => setF({ ...f, [c]: e.target.value })} /><//>`)}<div><${Button} kind="primary" type="submit" busy=${busy}>Save<//></div></form>` : html`<${Empty}>All your accounts are in Canadian dollars. Rates appear here once you add an account in another currency.<//>`}<//>`;
 }
 
+/* ---------- Colors ---------- */
+function Colors() {
+  const { data, actions, attempt, confirm } = useApp();
+  const saved = data.settings.colors || {}, [now, setNow] = useState(saved), timer = useRef(0), waiting = useRef(null), latest = useRef(saved);
+  const store = async () => { clearTimeout(timer.current); const next = waiting.current; waiting.current = null; if (next && !(await attempt(() => actions.saveSettings({ colors: next })))) { latest.current = saved; setNow(saved); applyTheme(saved); } };
+  // The page changes while you drag. It's saved once you settle on a colour.
+  const show = (next) => { latest.current = next; setNow(next); applyTheme(next); waiting.current = next; clearTimeout(timer.current); timer.current = setTimeout(store, 500); };
+  useEffect(() => () => { store(); }, []);
+  const changed = Object.keys(now).length > 0, surface = themeVars(now)['--surface'] || '#151b26';
+  const set = (k, v) => { const next = { ...latest.current, [k]: v.toLowerCase() }; if (next[k] === COLORS[k][1]) delete next[k]; show(next); };
+  const reset = async () => { if (await confirm({ title: 'Go back to the default colors?', action: 'Use default colors', body: 'Every color you picked will be replaced.' })) show({}); };
+  const row = (k) => { const [label, normal, text] = COLORS[k], v = now[k] || normal, faint = !['background', 'sidebar'].includes(k) && contrast(v, surface) < 1.9; return html`<div class="color-row" key=${k}><input type="color" aria-label=${label} value=${v} onInput=${(e) => set(k, e.target.value)} /><div class="grow"><div style="font-weight:550">${label}</div><div class="small faint">${text}</div>${faint && html`<div class="small" style="color:var(--amber-text)">Hard to see against the panels</div>`}</div>${now[k] && html`<${Button} kind="ghost" onClick=${() => set(k, normal)}>Default<//>`}</div>`; };
+  return html`<div class="stack"><${Panel} title="Page" flush actions=${changed && html`<${Button} icon="restore" onClick=${reset}>Use default colors<//>`}>${['background', 'sidebar'].map(row)}<//>
+    <${Panel} title="Colors" flush>${Object.keys(COLORS).filter((k) => !['background', 'sidebar'].includes(k)).map(row)}<//></div>`;
+}
+
 /* ---------- Data ---------- */
 function DataTab() {
   const { data, book, actions, attempt, confirm, toast, onError } = useApp();
@@ -132,7 +149,7 @@ function DataTab() {
   return html`<div class="stack">
     <${Panel} title="Sample data"><div class="row wrap"><p class="muted grow">${sampleN ? `${plural(sampleN, 'fictional record')} loaded. Removing them leaves your own accounts, transactions and categories alone.` : 'Fourteen months of fictional accounts and transactions for trying the app out. It can be removed in one step.'}</p>
       ${sampleN ? html`<${Button} kind="danger" busy=${busy === 'sample'} onClick=${async () => { if (await confirm({ title: 'Remove sample data?', danger: true, action: 'Remove', body: 'All fictional accounts, transactions, income sources and rules will be deleted.' })) work('sample', actions.removeSample, 'Sample data removed'); }}>Remove sample data<//>` : html`<${Button} busy=${busy === 'sample'} onClick=${() => work('sample', actions.loadSample, 'Sample data loaded')}>Load sample data<//>`}</div><//>
-    <${Panel} title="Backup"><div class="stack"><div class="row wrap"><p class="muted grow">A complete copy of everything in the app, which can be restored. It isn’t encrypted, so keep it somewhere private.</p><${Button} busy=${busy === 'backup'} onClick=${() => work('backup', async () => downloadFile(`stat-trax-backup-${today()}.json`, JSON.stringify(await actions.backup()), 'application/json'), 'Backup downloaded')}>Download backup<//></div>
+    <${Panel} title="Backup"><div class="stack"><div class="row wrap"><p class="muted grow">A copy of everything in the app except receipt photos, which can be restored. It isn’t encrypted, so keep it somewhere private.</p><${Button} busy=${busy === 'backup'} onClick=${() => work('backup', async () => downloadFile(`stat-trax-backup-${today()}.json`, JSON.stringify(await actions.backup()), 'application/json'), 'Backup downloaded')}>Download backup<//></div>
       <div class="row wrap"><p class="muted grow">All transactions as a spreadsheet file.</p><${Button} disabled=${!data.transactions.length} onClick=${exportCsv}>Export CSV<//></div>
       <div class="row wrap"><p class="muted grow">${isEmpty ? 'Restore from a backup file.' : 'A backup can only be restored when there are no accounts or transactions, so it can’t overwrite anything.'}</p>${isEmpty && html`<label class="btn">${busy === 'restore' ? 'Working…' : 'Restore backup'}<input class="sr" type="file" accept=".json" onChange=${(e) => { restore(e.target.files[0]); e.target.value = ''; }} /></label>`}</div></div><//></div>`;
 }
@@ -146,7 +163,7 @@ function SignInTab() {
   return html`<${Panel} title="Password"><form class="stack" style="max-width:320px" onSubmit=${(e) => { e.preventDefault(); run(async () => { await auth.setPassword(pw); setPw(''); toast('Password changed'); }); }}><${ErrorBox}>${error}<//><p class="muted">Signed in as ${auth.session()?.user.email}</p><${Field} label="New password" hint="At least 12 characters."><input type="password" autocomplete="new-password" minlength="12" required value=${pw} onInput=${(e) => setPw(e.target.value)} /><//><div><${Button} kind="primary" type="submit" busy=${busy}>Change password<//></div></form><//>`;
 }
 
-const TABS = [['categories', 'Categories', Categories], ['rules', 'Rules', Rules], ['formats', 'Import formats', Formats], ['currency', 'Currency', Currency], ['data', 'Data and backup', DataTab], ['signin', 'Sign-in', SignInTab]];
+const TABS = [['categories', 'Categories', Categories], ['colors', 'Colors', Colors], ['rules', 'Rules', Rules], ['formats', 'Import formats', Formats], ['currency', 'Currency', Currency], ['data', 'Data and backup', DataTab], ['signin', 'Sign-in', SignInTab]];
 export function Settings() {
   const { route } = useApp();
   const [id, , Tab] = TABS.find(([k]) => k === route.sub) || TABS[0], nav = useRef();
