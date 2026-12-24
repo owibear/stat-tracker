@@ -1,12 +1,14 @@
 import { html, render, useCallback, useEffect, useErrorBoundary, useMemo, useRef, useState } from 'preact';
 import { auth, liveBackend, previewBackend } from './backend.js';
 import { useStore } from './store.js';
-import { resolveRange } from './core/dates.js';
+import { resolveRange, today } from './core/dates.js';
 import { AppContext, Button, Empty, ErrorBox, Field, Head, Icon, Logo, Modal, Panel } from './ui.js';
 import { Dashboard } from './pages/dashboard.js';
 import { Transactions } from './pages/transactions.js';
 import { Accounts } from './pages/accounts.js';
 import { Income } from './pages/income.js';
+import { Expenses } from './pages/expenses.js';
+import { Analytics } from './pages/analytics.js';
 import { ImportPage } from './pages/import.js';
 import { Settings } from './pages/settings.js';
 import { TxnEditor } from './pages/txn-editor.js';
@@ -14,20 +16,19 @@ import { TxnEditor } from './pages/txn-editor.js';
 /** Working pages, in sidebar groups. Pages still to be built are in PLANNED and stay out of the way until they work. */
 const NAV = [
   ['', [['dashboard', 'Overview']]],
-  ['Financial management', [['transactions', 'Transactions'], ['accounts', 'Accounts'], ['income', 'Income'], ['import', 'Import CSV', 'upload']]],
+  ['Financial management', [['transactions', 'Transactions'], ['accounts', 'Accounts'], ['income', 'Income'], ['expenses', 'Expenses'], ['import', 'Import CSV', 'upload']]],
+  ['Financial intelligence', [['analytics', 'Analytics']]],
   ['Configuration', [['settings', 'Settings']]],
 ];
 /** What the phone's More menu holds: every working page that isn't already on the bar. */
-const MORE = [['income', 'Income'], ['import', 'Import CSV', 'upload'], ['settings', 'Settings']];
+const MORE = [['income', 'Income'], ['expenses', 'Expenses'], ['analytics', 'Analytics'], ['import', 'Import CSV', 'upload'], ['settings', 'Settings']];
 const PLANNED = {
-  expenses: ['Expenses', 'Fixed and variable breakdowns, planned against actual, and recurring bills. For now, spending by category is on Overview.'],
   networth: ['Net Worth', 'Asset and liability history, and what drove each change. For now, net worth history is on Overview and balances are in Accounts.'],
   goals: ['Goals', 'Emergency fund, house down payment and debt payoff targets with progress.'],
   forecasting: ['Forecasting', 'Projected net worth, goal dates and what-if scenarios.'],
-  analytics: ['Analytics', 'Spending patterns, merchant trends, and work weeks compared with weeks off.'],
   reports: ['Reports', 'Monthly summaries that explain what changed and why.'],
 };
-const PAGES = { dashboard: Dashboard, transactions: Transactions, accounts: Accounts, income: Income, import: ImportPage, settings: Settings };
+const PAGES = { dashboard: Dashboard, transactions: Transactions, accounts: Accounts, income: Income, expenses: Expenses, analytics: Analytics, import: ImportPage, settings: Settings };
 
 function useRoute() {
   const read = () => { const [path, q] = location.hash.replace(/^#\/?/, '').split('?'); const [page, sub] = path.split('/'); return { page: page || 'dashboard', sub, params: Object.fromEntries(new URLSearchParams(q || '')), key: location.hash }; };
@@ -88,8 +89,11 @@ function Main({ backend, onExit, onSignedOut }) {
   const load = () => { setFail(null); actions.load().catch((e) => { if (!onError(e)) setFail(e); }); };
   useEffect(load, [actions]);
 
-  const dates = useMemo(() => resolveRange(range.preset, { first: book?.firstDate, from: range.from, to: range.to }), [range, book]);
-  const ctx = { data, book, actions, route, range, setRange, dates, toast, confirm, attempt, onError, openEditor: setEditor, live: backend.live };
+  // An app left open overnight has to move on to the new day, or money due today would still look upcoming.
+  const [day, setDay] = useState(today);
+  useEffect(() => { const f = () => setDay(today()), timer = setInterval(f, 60000); document.addEventListener('visibilitychange', f); addEventListener('pageshow', f); return () => { clearInterval(timer); document.removeEventListener('visibilitychange', f); removeEventListener('pageshow', f); }; }, []);
+  const dates = useMemo(() => resolveRange(range.preset, { now: day, first: book?.firstDate, from: range.from, to: range.to }), [range, book, day]);
+  const ctx = { data, book, actions, route, range, setRange, dates, day, toast, confirm, attempt, onError, openEditor: setEditor, live: backend.live };
   const add = () => { if (data?.accounts.length) return setEditor({ mode: 'new' }); if (data) { location.hash = '#/accounts'; toast('Add an account first, then its transactions.'); } };
   const Page = PAGES[route.page];
   const planned = PLANNED[route.page];
@@ -115,11 +119,11 @@ function Main({ backend, onExit, onSignedOut }) {
   </div><//>`;
 }
 
-/** Shown in the top layer, so messages are visible above an open dialog. */
+/** Messages. Only while a dialog is open do they need the browser's top layer, to be visible above it. */
 function Toasts({ items }) {
   const ref = useRef();
-  useEffect(() => { const el = ref.current; if (!el.showPopover) return; if (el.matches(':popover-open')) el.hidePopover(); if (items.length) el.showPopover(); }, [items]);
-  return html`<div class="toasts" popover="manual" ref=${ref} role="status">${items.map((t) => html`<div class=${`toast ${t.bad ? 'bad' : ''}`} key=${t.id}>${t.text}</div>`)}</div>`;
+  useEffect(() => { const el = ref.current; el.removeAttribute('popover'); if (items.length && el.showPopover && document.querySelector('dialog[open]')) { el.setAttribute('popover', 'manual'); el.showPopover(); } }, [items]);
+  return html`<div class="toasts" ref=${ref} role="status">${items.map((t) => html`<div class=${`toast ${t.bad ? 'bad' : ''}`} key=${t.id}>${t.text}</div>`)}</div>`;
 }
 
 function SignIn({ message, onDone, onPreview }) {

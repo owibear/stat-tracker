@@ -17,7 +17,7 @@ function AccountForm({ account, onClose }) {
     : { name: '', institution: '', type: 'chequing', opening: '', opening_date: today(), currency: 'CAD', accessibility: 'cash', counts_against_liquid: true, notes: '' });
   const set = (p) => setF((x) => ({ ...x, ...p }));
   const liability = ACCOUNT_TYPES[f.type].liability;
-  const locked = account && data.transactions.some((t) => t.account_id === account.id);
+  const locked = account && [...data.transactions, ...data.snapshots].some((t) => t.account_id === account.id);
   const save = (e) => {
     e.preventDefault();
     run(async () => {
@@ -42,7 +42,7 @@ function AccountForm({ account, onClose }) {
     ${liability ? html`<${Check} full checked=${f.counts_against_liquid} onChange=${(counts_against_liquid) => set({ counts_against_liquid })}>Subtract this debt from liquid net worth<//>`
       : html`<${Field} label="Accessibility" full hint=${ACCOUNT_TYPES[f.type].rule}><${Select} value=${f.accessibility} options=${Object.entries(ACCESSIBILITY).filter(([k]) => k !== 'liability')} onChange=${(accessibility) => set({ accessibility })} /><//>`}
     <${Field} label="Financial institution (optional)"><input maxlength="120" value=${f.institution} onInput=${(e) => set({ institution: e.target.value })} /><//>
-    <${Field} label="Currency" hint=${locked ? 'Can’t change once there are transactions.' : null}><input required maxlength="3" disabled=${locked} value=${f.currency} onInput=${(e) => set({ currency: e.target.value.toUpperCase() })} /><//>
+    <${Field} label="Currency" hint=${locked ? 'Can’t change once there are transactions or balance updates.' : null}><input required maxlength="3" disabled=${locked} value=${f.currency} onInput=${(e) => set({ currency: e.target.value.toUpperCase() })} /><//>
     <${Field} label="Notes (optional)" full><textarea value=${f.notes} onInput=${(e) => set({ notes: e.target.value })}></textarea><//>
   </div><footer><${Button} onClick=${onClose}>Cancel<//><${Button} kind="primary" type="submit" busy=${busy}>Save<//></footer></form><//>`;
 }
@@ -84,7 +84,7 @@ function AccountDetail({ account, onClose, onEdit, onBalance }) {
     const start = maxDate(account.opening_date, addMonths(now, -12)), ledger = book.ledgers.get(account.id), out = [], step = Math.max(1, Math.ceil(diffDays(start, now) / 60));
     for (let d = now; d >= start; d = addDays(d, -step)) out.unshift({ date: d, balance: sign * ledger.at(d) });
     return historyPoints(out, 'balance');
-  }, [book, account]);
+  }, [book, account, now]);
   const snaps = data.snapshots.filter((s) => s.account_id === account.id).sort((a, b) => (a.as_of < b.as_of ? 1 : -1));
   const gaps = new Map(book.ledgers.get(account.id).gaps.map((x) => [x.date, x.amount]));
   const txns = useMemo(() => data.transactions.filter((t) => t.account_id === account.id).sort(newestFirst), [data.transactions, account.id]), count = txns.length;
@@ -118,7 +118,7 @@ export function Accounts() {
   const [open, setOpen] = useState(null), [form, setForm] = useState(null), [snap, setSnap] = useState(null), [archived, setArchived] = useState(false), [measure, setMeasure] = useState(null);
   const [shut, setShut] = useRemembered('stat-trax-groups', {});
   const now = today(), before = addDays(startOfMonth(now), -1), openAccount = data.accounts.find((a) => a.id === open);
-  const p = useMemo(() => positionAt(book, now), [book]), was = useMemo(() => { const w = positionAt(book, before); return w.tracked ? w : null; }, [book]);
+  const p = useMemo(() => positionAt(book, now), [book, now]), was = useMemo(() => { const w = positionAt(book, before); return w.tracked ? w : null; }, [book, before]);
   const last = useMemo(() => { const m = new Map(); const see = (id, d) => { if (d <= now && (!m.has(id) || m.get(id) < d)) m.set(id, d); }; data.transactions.forEach((t) => see(t.account_id, t.txn_date)); data.snapshots.forEach((s) => see(s.account_id, s.as_of)); return m; }, [data]);
   const soon = useMemo(() => upcomingByAccount(book, now), [book, now]);
   const inBase = (a) => book.toBase(book.balance(a.id, now) ?? 0, a.id);

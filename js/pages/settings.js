@@ -126,7 +126,7 @@ function DataTab() {
   const restore = async (file) => {
     if (!file) return;
     let parsed;
-    try { parsed = JSON.parse(await file.text()); } catch { return toast('That file isn’t a Stat Trax backup.', true); }
+    try { parsed = JSON.parse(await file.text()); if (parsed?.app !== 'stat-trax') throw 0; } catch { return toast('That file isn’t a Stat Trax backup.', true); }
     if (await confirm({ title: 'Restore this backup?', action: 'Restore', body: `It was made on ${formatDate(String(parsed.exported_at || '').slice(0, 10)) || 'an unknown date'}. Your current categories, rules and settings will be replaced.` })) work('restore', () => actions.restore(parsed), 'Backup restored');
   };
   return html`<div class="stack">

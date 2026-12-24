@@ -13,9 +13,9 @@ import { TxnRow, newestFirst, oncePerTransfer } from './txn-row.js';
 const none = (text) => html`<${Empty}>${text}<//>`;
 
 function useFigures() {
-  const { book, dates } = useApp();
+  const { book, dates, day } = useApp();
   return useMemo(() => {
-    const now = today(), end = dates.to < now ? dates.to : now, before = addDays(dates.from, -1), first = book.firstDate || dates.from;
+    const now = day, end = dates.to < now ? dates.to : now, before = addDays(dates.from, -1), first = book.firstDate || dates.from;
     const was = positionAt(book, before), months = monthsBetween(dates.from, dates.to).length;
     // Monthly charts need more than one month to say anything, so short ranges show the trailing twelve.
     const monthFrom = months >= 3 ? maxDate(dates.from, startOfMonth(first)) : maxDate(startOfMonth(addMonths(end, -11)), startOfMonth(first));
@@ -29,7 +29,7 @@ function useFigures() {
       history: netWorthHistory(book, months >= 3 ? dates.from : maxDate(addMonths(end, -12), book.firstAccount || end), end),
       dayFrom: maxDate(dates.from, first < end ? first : dates.from),
     };
-  }, [book, dates]);
+  }, [book, dates, day]);
 }
 
 /** Why the surplus changed, in a sentence or two, with the complete comparison underneath. */
@@ -53,7 +53,7 @@ function Story({ x, open: openSheet }) {
       ${c.categories.map((k) => money(k.name, k.now, k.before, 'down', () => openSheet({ kind: 'category', id: k.id, name: k.name, range: { from, to }, prev })))}</tbody></table></div>`}</section>`;
 }
 
-function Categories({ x, open }) {
+export function Categories({ x, open, cls = 'c5' }) {
   const { book, dates } = useApp();
   const [all, setAll] = useState(false);
   const { list, was, max, total } = useMemo(() => {
@@ -61,7 +61,7 @@ function Categories({ x, open }) {
     return { list: l, was: x.prev && new Map(spendingByCategory(book, x.prev.from, x.prev.to).map((c) => [c.id, c.cents])), max: Math.max(1, ...l.map((c) => c.cents)), total: l.reduce((s, c) => s + c.cents, 0) };
   }, [book, dates, x.prev]);
   const shown = all ? list : list.slice(0, 7);
-  return html`<${Panel} title="Where it went" cls="c5" flush actions=${list.length > 0 && html`<span class="muted small" style="padding-right:4px">${formatMoney(total)} in total</span>`}>
+  return html`<${Panel} title="Where it went" cls=${cls} flush actions=${list.length > 0 && html`<span class="muted small" style="padding-right:4px">${formatMoney(total)} in total</span>`}>
     ${!list.length ? none('No spending in this period.') : html`<div class="bar-list">${shown.map((c) => html`<button type="button" key=${c.id} class="bar-row" onClick=${() => open({ kind: 'category', id: c.id, name: c.name, range: dates, prev: x.prev })}>
       <span class="t">${c.name}</span><span class="bar"><i class="b" style=${`width:${Math.max(0, (c.cents / max) * 100)}%`}></i></span><span class="num">${formatMoney(c.cents)}</span><span class="num d">${was ? html`<${Delta} compact change=${change(c.cents, was.get(c.id) || 0)} goodWhen="down" />` : html`<span class="faint">${formatPercent(total > 0 ? c.cents / total : null)}</span>`}</span></button>`)}</div>
       ${list.length > 7 && html`<${Expand} open=${all} onToggle=${() => setAll(!all)}>${all ? 'Show fewer' : `Show all ${list.length} categories`}<//>`}`}<//>`;

@@ -4,6 +4,7 @@ import * as F from '../js/core/finance.js';
 import * as I from '../js/core/importer.js';
 import * as E from '../js/core/entry.js';
 import * as N from '../js/core/insights.js';
+import * as P from '../js/core/patterns.js';
 import { defaultCategories, sampleData, seededRandom } from '../js/core/seed.js';
 
 const results = [];
@@ -353,10 +354,74 @@ test('Entries that will not move the balance today say why', () => {
   eq([b.balance('c', '2026-12-23'), b.balance('c', '2026-12-24')], [1100, 306405]);
 });
 
+/* ---------- spending patterns ---------- */
+const catsP = [{ id: 'food', name: 'Food', parent_id: null }, { id: 'cafe', name: 'Coffee', parent_id: 'food' }, { id: 'home', name: 'Home', parent_id: null, is_fixed: true, is_recurring: true }];
+const buy = (d, who, cents, category_id = 'food', extra = {}) => tx('v', d, -cents, 'expense', { merchant: who, category_id, ...extra });
+const shop = (list) => book([acct('v', 'credit_card'), acct('c', 'chequing')], list, { categories: catsP });
+test('Patterns: merchants, classifications and month comparisons add up to total expenses', () => {
+  for (const [from, to] of [['2026-12-01', '2026-12-22'], ['2025-11-01', '2026-12-22']]) {
+    const all = F.flows(sb, from, to).expenses;
+    eq(tot(P.merchants(sb, from, to)), all, 'merchants');
+    for (const s of P.classSplit(sb, from, to)) eq(s.yesCents + s.noCents + s.unsetCents, all, s.key);
+    const w = P.rotationSpending(sb, sample.rotation, from, to); eq([w.work.cents + w.off.cents, w.work.days + w.off.days, tot(w.categories, 'work') + tot(w.categories, 'off')], [all, D.diffDays(from, to) + 1, all]);
+  }
+  const m = P.compareMonth(sb, '2026-12', '2026-12-22');
+  eq([m.cur, m.month, m.year], [{ from: '2026-12-01', to: '2026-12-22' }, { from: '2026-11-01', to: '2026-11-22' }, { from: '2025-12-01', to: '2025-12-22' }]);
+  for (const k of ['now', 'month', 'year']) eq(tot(m.rows, k), m.total[k], k);
+  eq([P.compareMonth(sb, '2026-02', '2026-12-22').cur.to, P.compareMonth(sb, '2026-02', '2026-12-22').year], ['2026-02-28', null]);
+});
+test('Patterns: merchant names differing only in punctuation are one merchant, and refunds reduce it', () => {
+  const m = P.merchants(shop([buy('2026-01-02', 'Joe’s Café', 1000), buy('2026-01-09', 'JOE S CAFE', 3000), tx('v', '2026-01-10', 500, 'refund', { merchant: 'Joe’s Cafe' })]), '2026-01-01', '2026-01-31');
+  eq([m.length, m[0].cents, m[0].count, m[0].average], [1, 3500, 2, 2000]);
+});
+test('Recurring: finds steady bills, and leaves groceries, fuel and coffee alone', () => {
+  const r = P.recurring(sb, '2026-12-22'), names = r.map((x) => x.name).sort();
+  eq(names, ['City Power & Gas', 'Foothills Insurance', 'Iron Room Gym', 'Northline Mobile', 'Prairie Property Management', 'Streambox']);
+  eq(r.every((x) => x.cadence === 'monthly' && x.status === 'active' && x.next > '2026-12-22'), true); eq(r.find((x) => x.name === 'Streambox').next, '2027-01-09');
+  eq(P.recurring(sb, '2026-12-22', ['STREAMBOX']).length, 5);
+});
+test('Recurring: price changes, late and stopped bills, month ends and other rhythms', () => {
+  const run = (dates, c, now, who = 'Bill') => P.recurring(shop(dates.map((d, i) => buy(d, who, Array.isArray(c) ? c[i] : c))), now)[0];
+  const up = run(['2026-01-05', '2026-02-05', '2026-03-05', '2026-04-05'], [1000, 1000, 1000, 1300], '2026-04-10'); eq([up.was, up.expected, up.perYear, up.next], [1000, 1300, 15600, '2026-05-05']);
+  eq(run(['2026-01-05', '2026-02-05', '2026-03-05'], 1000, '2026-04-13').status, 'late'); eq(run(['2026-01-05', '2026-02-05', '2026-03-05'], 1000, '2026-05-01').status, 'stopped');
+  eq(run(['2025-12-31', '2026-01-31', '2026-02-28'], 1000, '2026-03-02').next, '2026-03-31');
+  eq(run(['2026-01-01', '2026-02-02', '2026-02-28'], 1000, '2026-03-02').next, '2026-04-02', 'paid early');
+  eq(run(['2026-01-02', '2026-01-16', '2026-01-30', '2026-02-13'], 1000, '2026-02-14').cadence, 'biweekly'); eq(run(['2025-03-01', '2026-03-02'], 9900, '2026-03-05').cadence, 'yearly');
+  eq(run(['2026-01-05', '2026-01-09', '2026-02-20'], 1000, '2026-03-01') ?? null, null); eq(run(['2026-01-05', '2026-02-05'], 1000, '2026-02-10') ?? null, null, 'twice is not a pattern');
+  const two = P.recurring(shop([1, 2, 3, 4].flatMap((m) => [buy(`2026-0${m}-03`, 'App Shop', 499), buy(`2026-0${m}-17`, 'App Shop', 1999)])), '2026-04-20'); eq(two.map((x) => x.expected).sort((a, b) => a - b), [499, 1999]);
+});
+test('Unusual: flags a big purchase, a double charge and a category outlier, once each', () => {
+  const base = [1, 2, 3, 4, 5, 6].map((k) => buy(`2026-01-0${k}`, 'Grocer', 5000 + k * 100)), more = ['A', 'B', 'C'].map((n, k) => buy(`2026-01-1${k}`, n, 4000));
+  const b = shop([...base, ...more, buy('2026-02-01', 'Grocer', 20000), buy('2026-02-03', 'Tools', 3000), buy('2026-02-04', 'Tools', 3000), buy('2026-02-10', 'New Place', 40000), buy('2026-02-12', 'Grocer', 5600)]);
+  const u = P.unusual(b, '2026-02-01', '2026-02-28'); eq(u.map((x) => [x.t.merchant, x.kind]), [['New Place', 'category'], ['Grocer', 'merchant'], ['Tools', 'twice']]);
+  eq(P.unusual(b, '2026-02-01', '2026-02-28', [u[0].t.id]).length, 2); eq(P.unusual(shop([buy('2026-02-01', 'X', 900000)]), '2026-02-01', '2026-02-28'), [], 'no history, no claim');
+});
+test('Expected: your own amount wins, otherwise the median of finished months', () => {
+  const b = shop([['2026-01-02', 100], ['2026-02-02', 300], ['2026-03-02', 200], ['2026-04-02', 150], ['2026-04-20', 999]].map(([d, c]) => buy(d, 'x', c)));
+  const e = P.expectedMonth(b, '2026-04', {}, '2026-04-10'); eq([e.months, e.running, e.expected, e.actual, e.usualByNow], [3, true, 200, 150, 200]);
+  const o = P.expectedMonth(b, '2026-04', { food: 500, home: 0, gone: 7 }, '2026-04-30'); eq([o.expected, o.actual, o.rows.map((r) => [r.id, r.set])], [500, 1149, [['food', true], ['home', true]]]);
+  eq(P.expectedMonth(b, '2026-01', {}, '2026-04-10').expected, null);
+  const s = P.expectedMonth(sb, '2026-12', {}, '2026-12-22'); eq([s.actual, s.months], [F.flows(sb, '2026-12-01', '2026-12-22').expenses, 6]);
+});
+test('Rotation: the cycle runs both ways from its start, and averages count quiet days', () => {
+  const r = { start: '2026-03-08', on: 7, off: 7 }; eq(['2026-03-08', '2026-03-14', '2026-03-15', '2026-03-21', '2026-03-22', '2026-03-07', '2026-02-28', '2026-02-22'].map((d) => P.isWorkDay(r, d)), [true, true, false, false, true, false, true, true]);
+  const w = P.rotationSpending(shop([buy('2026-03-08', 'x', 700), buy('2026-03-15', 'x', 1400), buy('2026-03-16', 'x', 1400)]), r, '2026-03-08', '2026-04-04'); eq([w.work.perDay, w.off.perDay, w.off.count, w.enough], [50, 200, 2, true]);
+  eq([P.isRotation(null), P.isRotation({ start: '', on: 7, off: 7 }), P.isRotation({ start: '2026-01-01', on: 0, off: 7 }), P.isRotation(r)], [false, false, false, true]);
+});
+test('Payday: averages complete pay periods only', () => {
+  const pays = ['2026-01-02', '2026-01-16', '2026-01-30', '2026-02-13', '2026-02-27'], b = shop([...pays.map((d) => tx('c', d, 100000, 'income', { income_source_id: 'j' })), ...pays.slice(0, 4).map((d) => buy(D.addDays(d, 1), 'x', 3000)), buy('2026-02-28', 'x', 99900)]);
+  const p = P.paydayPattern(b, [{ id: 'j', schedule: 'biweekly' }], '2026-01-01', '2026-02-28'); eq([p.periods, p.length, p.days[1].cents, p.early, p.later], [4, 14, 3000, 1000, 0]);
+  eq(P.paydayPattern(b, [{ id: 'j', schedule: 'biweekly' }], '2026-02-01', '2026-02-28').days, []); eq(P.paydays(b, [{ id: 'j', schedule: 'irregular' }], '2026-12-31'), []);
+});
+test('Calendar: shading splits spending days evenly', () => { const s = P.heatSteps([0, 100, 200, 300, 400, 500000]); eq([0, 100, 200, 500000].map((v) => P.heatLevel(v, s)), [0, 1, 2, 5]); eq([P.heatSteps([5, 6]), P.heatLevel(5, null)], [null, 3]); });
+test('Patterns: an empty book breaks nothing', () => {
+  const b = book([]); eq([P.recurring(b, '2026-01-01'), P.unusual(b, '2026-01-01', '2026-01-31'), P.merchants(b, '2026-01-01', '2026-01-31'), P.compareMonth(b, '2026-01', '2026-01-31').rows, P.expectedMonth(b, '2026-01', {}, '2026-01-31').rows, P.paydayPattern(b, [], '2026-01-01', '2026-01-31').days], [[], [], [], [], [], []]);
+});
+
 /* ---------- markup ---------- */
 // Chrome accepts width="2"height="2" in a template; Safari refuses to draw it, which blanked the app on iPhones.
 const glued = /="[^"$\n]*"[\w-]+|=\$\{[^{}`\n]*\}[\w-]+/;
-const files = ['app', 'ui', 'charts', ...['accounts', 'dashboard', 'import', 'income', 'settings', 'sheets', 'transactions', 'txn-editor', 'txn-row'].map((f) => `pages/${f}`)];
+const files = ['app', 'ui', 'charts', ...['accounts', 'dashboard', 'import', 'income', 'expenses', 'analytics', 'settings', 'sheets', 'transactions', 'txn-editor', 'txn-row'].map((f) => `pages/${f}`)];
 const sources = await Promise.all(files.map(async (f) => { const r = await fetch(`../js/${f}.js`, { cache: 'no-store' }); return r.ok ? r.text() : null; }));
 test('Markup: there is a space between every pair of attributes', () => {
   eq([glued.test('a="2"b="3"'), glued.test('a=${x}b="3"'), glued.test('a="2" b=${x} c="3"')], [true, true, false]);

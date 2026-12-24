@@ -9,7 +9,9 @@ import { Chip, Icon, useApp } from '../ui.js';
 const LOOK = { expense: ['expenses', 'coral'], income: ['income', 'green'], refund: ['restore', 'green'], transfer: ['transactions', 'slate'], investment_contribution: ['networth', 'purple'], debt_repayment: ['card', 'slate'], interest: ['drop', 'coral'], balance_adjustment: ['edit', 'slate'] };
 const lookOf = (t) => (t.type === 'interest' && t.amount_cents > 0 ? ['income', 'green'] : LOOK[t.type]);
 export const isGain = (t) => ['income', 'refund'].includes(t.type) || (t.type === 'interest' && t.amount_cents > 0);
-export const newestFirst = (a, b) => (a.txn_date < b.txn_date ? 1 : a.txn_date > b.txn_date ? -1 : a.id < b.id ? 1 : -1);
+/** By date, then by when it was entered. One saved since the app opened has no entry time yet, which makes it the newest. */
+const entered = (t) => t.created_at || '9999';
+export const newestFirst = (a, b) => (a.txn_date < b.txn_date ? 1 : a.txn_date > b.txn_date ? -1 : entered(a) < entered(b) ? 1 : entered(a) > entered(b) ? -1 : a.id < b.id ? 1 : -1);
 export const titleOf = (t) => t.merchant || t.description || TXN_TYPES[t.type];
 
 /** Says, before and after saving, when an entry won't change the balance today. Empty when it will. */

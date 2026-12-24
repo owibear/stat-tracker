@@ -5,7 +5,7 @@ import { RANGE_PRESETS, formatDate, formatPeriod, maxDate, minDate, resolveRange
 import { formatMoney } from '../core/money.js';
 import { AccountSelect, Button, CategorySelect, Empty, ErrorBox, Field, Head, Icon, IconButton, Panel, Select, useAccountOptions, useApp, useCategoryOptions, useNarrow, useSave } from '../ui.js';
 import { lastAccount, rememberAccount } from './txn-editor.js';
-import { TxnRow, balanceNote, isGain, titleOf } from './txn-row.js';
+import { TxnRow, balanceNote, isGain, newestFirst, titleOf } from './txn-row.js';
 
 /** One line: type, Tab, Enter. Keeps the date and account for the next one. On a phone, the Add button does this job. */
 function QuickEntry() {
@@ -28,7 +28,7 @@ function QuickEntry() {
     });
     if (ok) { setF(fresh({ date: f.date, accountId: f.accountId, type: f.type })); setTouched(false); first.current?.focus(); }
   };
-  const suggest = () => { if (!touched && !transfer) set({ categoryId: suggestCategory(f.merchant, data) || f.categoryId }); };
+  const suggest = () => { if (!touched && !transfer) set({ categoryId: suggestCategory(f.merchant, data) || '' }); };
   return html`<${Panel} flush><form class="quick" aria-label="Quick entry" onSubmit=${save}>
     <${Field} label="Date"><input type="date" required value=${f.date} onInput=${(e) => set({ date: e.target.value })} /><//>
     <${Field} label="Merchant" cls="wide"><input ref=${first} list="merchants" value=${f.merchant} onInput=${(e) => set({ merchant: e.target.value })} onBlur=${suggest} /><datalist id="merchants">${merchants.map((m) => html`<option value=${m} />`)}</datalist><//>
@@ -80,7 +80,7 @@ export function Transactions() {
       && (!words.length || ((s) => words.every((w) => s.includes(w)))(`${t.merchant} ${t.description} ${t.notes} ${(t.tags || []).join(' ')} ${catName(t)} ${(Math.abs(t.amount_cents) / 100).toFixed(2)}`.toLowerCase())));
     const [key, dir] = sort;
     const val = { date: (t) => t.txn_date, merchant: (t) => (t.merchant || t.description).toLowerCase(), account: (t) => book.accountById.get(t.account_id)?.name.toLowerCase() || '', category: (t) => catName(t).toLowerCase() || '~', type: (t) => t.type, amount: (t) => t.amount_cents }[key];
-    return list.map((t) => [val(t), t]).sort(([a, x], [b, y]) => (a < b ? -dir : a > b ? dir : x.txn_date < y.txn_date ? 1 : x.txn_date > y.txn_date ? -1 : x.id < y.id ? 1 : -1)).map(([, t]) => t);
+    return list.map((t) => [val(t), t]).sort(([a, x], [b, y]) => (a < b ? -dir : a > b ? dir : newestFirst(x, y))).map(([, t]) => t);
   }, [data, book, flt, range, sort, loose]);
   const net = useMemo(() => rows.reduce((s, t) => s + book.toBase(t.amount_cents, t.account_id), 0), [rows, book]);
 

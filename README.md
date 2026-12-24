@@ -23,6 +23,7 @@ Opening `index.html` directly from disk does not work, because browsers block mo
 | `js/core/finance.js` | Every financial definition. Pages never do their own sums. |
 | `js/core/money.js`, `dates.js` | Exact cents, exact calendar dates, period comparisons |
 | `js/core/insights.js` | What each summary figure means, and the written change summaries |
+| `js/core/patterns.js` | Merchants, repeating bills, unusual purchases, expected amounts, work rotation and paydays |
 | `js/core/entry.js` | Form to transaction rows, and back |
 | `js/core/importer.js` | CSV reading, column detection, rules, duplicate detection |
 | `js/core/seed.js` | Starting categories and sample data |
@@ -51,6 +52,21 @@ Amounts are whole cents, signed by their effect on the account. Liability balanc
 | Liquid net worth | Accessible wealth minus debts marked to count against it (all except mortgages by default) |
 
 **Balances.** An account starts at its opening balance at the start of its opening date, and transactions from that day are added. A balance update is the true balance at the end of its day. The balance is set to it, and any amount the transactions don't explain is recorded as a market change or an unexplained difference. Transactions on or before that day are already inside it, so they can't be counted twice.
+
+## Spending patterns
+
+Each of these is a fixed rule. No AI service is involved.
+
+| Pattern | Rule |
+|---|---|
+| Expected amount | The amount you set for a category, or else the median of up to six finished months before |
+| Repeating bill | The same merchant at a steady weekly to yearly interval, at least three times (twice for yearly), with four in five amounts within 35% of the median. Transactions marked recurring skip the amount test. |
+| Late, stopped | Past the expected date by a few days, or by more than half the interval |
+| Charged twice | Same merchant, amount and account within two days, $20 or more |
+| Unusual purchase | Well above your median at that merchant (five or more earlier purchases), or for that category (eight or more) |
+| Month comparison | A month in progress is compared up to the same day of the other month |
+| Work and time off | Average per day, counting days without spending. Needs two stretches of each. |
+| After payday | Average per day over at least three complete pay periods |
 
 ## Database changes
 

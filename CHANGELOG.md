@@ -1,5 +1,29 @@
 # Changes
 
+## Phase 2: spending analytics (December 2026)
+
+No database change. New preferences (work rotation, expected amounts, dismissed items) are kept with your other settings and are part of the backup.
+
+### New
+
+- **Expenses page.** Spending by category and by kind, expected against actual for each month, every merchant, and repeating bills with their next date, price changes and yearly cost.
+- **Analytics page.** Purchases that stand out, any month against the month before or the same month last year, a calendar shaded by daily spending, spending at work against time off, and spending after each payday.
+- **Work rotation.** Any number of days on and off, counted from the first day of one work stretch.
+- Each part says so when there isn't enough history, instead of guessing. The rules are listed in the README.
+
+### Fixed
+
+- The message shown after deleting could be squeezed into a tall, narrow line on iPhones. Messages and phone dialogs now have a set width.
+- An app left open overnight kept using the day before, so money due that day still looked upcoming.
+- Transactions on the same day were listed in no particular order. The latest entered is now first.
+- An account with balance updates but no transactions could be switched between asset and debt, which would have reversed its balances.
+- Changing the merchant while adding a transaction could leave the first merchant's category selected.
+- Choosing a file that isn't a backup could fail without a message.
+
+### Known limits
+
+- Net Worth, Goals, Forecasting and Reports are still in development.
+
 ## Phase 1.5: interface refinement (December 2026)
 
 No database change. Sign-in, saving and loading code is the same as in Phase 1.
@@ -40,4 +64,3 @@ No database change. Sign-in, saving and loading code is the same as in Phase 1.
 
 - The app needs a connection. It does not work offline.
 - Changes made on another device appear after a reload.
-- Expenses, Net Worth, Goals, Forecasting, Analytics and Reports are listed as in development.

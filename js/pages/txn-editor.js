@@ -16,7 +16,7 @@ export const rememberAccount = (id) => id && localStorage.setItem(LAST_ACCOUNT, 
 export function TxnEditor({ mode, txn, preset, onClose }) {
   const { data, book, actions, toast, confirm } = useApp();
   const [f, setF] = useState(() => (txn ? formFromTxn(txn, data.transactions) : blankForm({ date: today(), accountId: lastAccount(data.accounts), ...preset })));
-  const [touchedCategory, setTouched] = useState(!!txn), [always, setAlways] = useState(false);
+  const [touchedCategory, setTouched] = useState(!!(txn || f.categoryId)), [always, setAlways] = useState(false);
   const { busy, error, run } = useSave();
   const set = (patch) => setF((x) => ({ ...x, ...patch }));
   const input = (key, props = {}) => html`<input ...${props} value=${f[key]} onInput=${(e) => set({ [key]: e.target.value })} />`;
@@ -84,7 +84,7 @@ export function TxnEditor({ mode, txn, preset, onClose }) {
       <${Field} label="Account" cls="full-sm"><${AccountSelect} required value=${f.accountId} onChange=${(accountId) => set({ accountId })} /><//>
       ${f.type === 'income' && html`<${Field} label="Income source" cls="full-sm"><${Select} value=${f.sourceId} placeholder="No source" options=${data.income_sources.filter((s) => !s.archived_at || s.id === f.sourceId).map((s) => [s.id, s.name])} onChange=${(sourceId) => set({ sourceId })} /><//>
         <${Field} label="Gross pay (optional)">${money('gross')}<//><${Field} label="Payroll deductions (optional)">${money('deductions')}<//>`}`}
-    <${Field} label="Merchant or payee" cls="full-sm">${input('merchant', { maxlength: 200, onBlur: () => { if (!touchedCategory && hasCategory) { const c = suggestCategory(f.merchant, data); if (c) set({ categoryId: c }); } } })}<//>
+    <${Field} label="Merchant or payee" cls="full-sm">${input('merchant', { maxlength: 200, onBlur: () => { if (!touchedCategory && hasCategory) set({ categoryId: suggestCategory(f.merchant, data) || '' }); } })}<//>
     ${hasCategory && html`<${Field} label="Category" cls="full-sm"><${CategorySelect} value=${f.categoryId} onChange=${(categoryId) => { setTouched(true); set({ categoryId }); }} /><//>`}
     ${date}
     ${note && html`<p class="full small" role="status" style="color:var(--amber);margin:0">${note}</p>`}

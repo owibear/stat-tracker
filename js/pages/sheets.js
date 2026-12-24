@@ -3,8 +3,9 @@
 
 import { html, useMemo, useState } from 'preact';
 import { ACCOUNT_TYPES, SPEND_FILTERS, change, completeMonths, expenseOf, explainChange, flows, incomeSummary, inRange, monthlyAverage, monthlyFlows, netWorthHistory, positionAt } from '../core/finance.js';
+import { CADENCES, merchantKey } from '../core/patterns.js';
 import { GROUPS, POSITION, formatPoints, isSteadyRate, positionParts } from '../core/insights.js';
-import { addMonths, formatDate, formatDay, formatMonth, formatMonthShort, formatPeriod, maxDate, startOfMonth, today } from '../core/dates.js';
+import { addMonths, formatDate, formatDay, formatMonth, formatMonthShort, formatPeriod, maxDate, monthsBetween, startOfMonth, today } from '../core/dates.js';
 import { formatMoney, formatPercent } from '../core/money.js';
 import { ColumnChart, LineChart, monthMarks } from '../charts.js';
 import { Delta, Empty, Expand, Modal, Stat, Icon, useApp } from '../ui.js';
@@ -118,6 +119,34 @@ export function MonthSheet({ month, onClose }) {
   return html`<${Modal} title=${`${formatMonth(month.key)}${month.partial ? ` (${formatPeriod(month)} only)` : ''}`} size="slim" onClose=${onClose}><div class="content stack"><${Sums} rows=${[['Income', month.income || '$0.00'], ['Expenses', -month.expenses || '$0.00'], ['Surplus', month.surplus, 'sum'], ['Savings rate', formatPercent(month.savingsRate)]]} />
     ${(month.interestPaid || month.loanPrincipal || month.contributions) > 0 && html`<${Sums} rows=${[['Interest charged, included above', month.interestPaid], ['Loan principal paid', month.loanPrincipal], ['Paid into investments and pensions', month.contributions]]} />`}
   </div><footer><button type="button" class="btn" onClick=${() => { setRange({ preset: 'custom', from: month.from, to: month.to }); onClose(); }}>Show this period</button><a class="btn" href=${href({ from: month.from, to: month.to })} onClick=${onClose}>Transactions</a></footer><//>`;
+}
+
+/* ---------- One merchant, and any list of purchases ---------- */
+
+/** `id` is the merchant key from patterns.js. `bill` adds what is known about a repeating bill. */
+export function MerchantSheet({ id, bill, onClose }) {
+  const { book, data, day, actions, attempt } = useApp();
+  const [all, setAll] = useState(false);
+  const x = useMemo(() => {
+    const list = spendingIn(book, data, (t) => merchantKey(t) === id), from = maxDate(startOfMonth(addMonths(day, -11)), startOfMonth(book.firstTxn || day)), cents = (t) => -book.toBase(t.amount_cents, t.account_id);
+    const year = list.filter((t) => t.txn_date >= from && t.txn_date <= day), buys = year.filter((t) => cents(t) > 0), total = year.reduce((s, t) => s + cents(t), 0);
+    return { list, from, total, buys: buys.length, average: buys.length ? Math.round(buys.reduce((s, t) => s + cents(t), 0) / buys.length) : 0, name: list[0]?.merchant || list[0]?.description || 'No merchant name',
+      months: from <= day ? monthsBetween(from, day).map((key) => ({ key, cents: year.filter((t) => t.txn_date.startsWith(key)).reduce((s, t) => s + cents(t), 0) })) : [] };
+  }, [book, data, id, day]);
+  const notBill = async () => { if (await attempt(() => actions.saveSettings({ notRecurring: [...new Set([...(data.settings.notRecurring || []), id])] }), 'Removed from repeating bills')) onClose(); };
+  return html`<${Modal} title=${x.name} onClose=${onClose}><div class="content stack">
+    <div><div class="muted small">Spent, ${formatPeriod({ from: x.from, to: day })}</div><div class="big">${formatMoney(x.total)}</div><div class="faint">${count(x.buys, 'purchase')}${x.buys > 1 ? `, ${formatMoney(x.average)} on average` : ''}</div></div>
+    ${bill && html`<div class="box" style="padding:4px 14px"><dl class="kv"><dt>Repeats</dt><dd>${CADENCES[bill.cadence][0]}</dd><dt>${bill.status === 'stopped' ? 'Last charged' : 'Next expected'}</dt><dd>${formatDate(bill.status === 'stopped' ? bill.last : bill.next)}</dd><dt>Amount</dt><dd>${formatMoney(bill.expected)}${bill.was ? html` <span class="faint">was ${formatMoney(bill.was)}</span>` : ''}</dd><dt>Cost per year</dt><dd>${formatMoney(bill.perYear)}</dd></dl></div>`}
+    ${x.months.length > 1 && html`<${ColumnChart} label=${`${x.name} by month`} height=${160} series=${[{ name: 'Spent', color: 'var(--coral)' }]} rows=${x.months.map((m) => ({ label: formatMonth(m.key), short: formatMonthShort(m.key), values: [m.cents], partial: day.startsWith(m.key) }))} />`}
+    ${x.list.length > 0 && html`<div><h3>All ${count(x.list.length)}</h3><div class="box list">${x.list.slice(0, all ? 200 : 6).map((t) => html`<${TxnRow} key=${t.id} t=${t} />`)}${x.list.length > 6 && !all && html`<${Expand} open=${false} onToggle=${() => setAll(true)}>Show ${x.list.length > 200 ? 'the latest 200' : `all ${x.list.length}`}<//>`}</div></div>`}
+  </div><footer>${bill && html`<button type="button" class="btn left" onClick=${notBill}>Not a repeating bill</button>`}<a class="btn" href=${href({ q: x.name })} onClick=${onClose}>Open in Transactions</a></footer><//>`;
+}
+
+export function ListSheet({ title, when, list, onClose }) {
+  const { book } = useApp();
+  const [all, setAll] = useState(false), sorted = useMemo(() => [...list].sort((a, b) => Math.abs(b.amount_cents) - Math.abs(a.amount_cents)), [list]);
+  return html`<${Modal} title=${title} onClose=${onClose}><div class="content stack"><div><div class="muted small">${when}</div><div class="big">${formatMoney(list.reduce((s, t) => s - book.toBase(t.amount_cents, t.account_id), 0))}</div><div class="faint">${count(list.length)}${list.length > 1 ? ', largest first' : ''}</div></div>
+    ${sorted.length ? html`<div class="box list">${sorted.slice(0, all ? 200 : 12).map((t) => html`<${TxnRow} key=${t.id} t=${t} />`)}${sorted.length > 12 && !all && html`<${Expand} open=${false} onToggle=${() => setAll(true)}>Show ${sorted.length > 200 ? 'the largest 200' : `all ${sorted.length}`}<//>`}</div>` : html`<${Empty}>Nothing to show in this period.<//>`}</div><//>`;
 }
 
 /* ---------- The wealth summary shared by Overview and Accounts ---------- */

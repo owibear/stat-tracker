@@ -154,7 +154,7 @@ export function previewBackend() {
   const stamp = (r) => ({ created_at: new Date().toISOString(), updated_at: new Date().toISOString(), ...r });
   const categories = defaultCategories();
   const s = sampleData(today(), categories);
-  let db = { accounts: s.accounts, categories, income_sources: s.income_sources, import_profiles: [], imports: [], transactions: s.transactions, balance_snapshots: s.snapshots, category_rules: s.rules, app_settings: [] };
+  let db = { accounts: s.accounts, categories, income_sources: s.income_sources, import_profiles: [], imports: [], transactions: s.transactions, balance_snapshots: s.snapshots, category_rules: s.rules, app_settings: [{ data: { rotation: s.rotation } }] };
   const wait = () => new Promise((r) => setTimeout(r, 30));
   return {
     live: false,

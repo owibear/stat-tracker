@@ -150,5 +150,5 @@ export function sampleData(now, categories, uid = () => crypto.randomUUID()) {
   }
   const rule = (pattern, category) => ({ id: uid(), field: 'either', match: 'contains', pattern, category_id: cat(category), set_type: null, set_merchant: null, priority: 100, enabled: true, ...s });
   const rules = [rule('Bluebird Coffee', 'Coffee'), rule('Highway Fuels', 'Fuel'), rule('Save-More', 'Groceries'), rule('Streambox', 'Streaming')].filter((r) => r.category_id);
-  return { accounts, income_sources, transactions, snapshots, rules };
+  return { accounts, income_sources, transactions, snapshots, rules, rotation: { start, on: 7, off: 7 } };
 }
